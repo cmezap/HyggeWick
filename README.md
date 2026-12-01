@@ -61,3 +61,10 @@ La interfaz web puede iniciarse con `npm run web`, pero no incluye el lector PDF
 ## Git y publicación de cambios
 
 El remoto `origin` debe usar SSH (`git@github.com:cmezap/HyggeWick.git`). Las subidas de cambios se realizan mediante SSH con la clave configurada en el equipo; usa `git push origin master` para publicar la rama principal. No cambies el remoto a HTTPS para subir cambios.
+
+## Builds Android de prueba
+
+- `eas build --platform android --profile hyggewick_devs`: APK `hyggewick_devs` con `expo-dev-client`; necesita Metro para abrir la app y cargar el código durante el desarrollo.
+- `eas build --platform android --profile hyggewick_test`: APK instalable `hyggewick_test` con el bundle JavaScript incluido; sirve para probar sin iniciar Metro.
+
+Cada perfil usa un nombre y un `applicationId` Android propios, así ambas variantes se pueden instalar a la vez. La variante se define en `app.config.js` mediante `APP_VARIANT` desde `eas.json`.

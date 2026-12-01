@@ -54,13 +54,20 @@ export class DocumentStorageError extends Error {
   }
 }
 
-const libraryDirectory = new Directory(Paths.document, 'hyggewick-library');
-const coversDirectory = new Directory(libraryDirectory, 'covers');
+// Resolve native storage paths lazily so web manifest generation does not
+// construct unsupported FileSystem Directory objects at module load time.
+function libraryDirectory() {
+  return new Directory(Paths.document, 'hyggewick-library');
+}
+
+function coversDirectory() {
+  return new Directory(libraryDirectory(), 'covers');
+}
 const registryFileName = 'documents.json';
 const managedNamePattern = /^([\da-f-]{36})--(.+)$/i;
 
 function registryFile() {
-  return new File(libraryDirectory, registryFileName);
+  return new File(libraryDirectory(), registryFileName);
 }
 
 function createId() {
@@ -73,10 +80,12 @@ function createId() {
 /** Copies a selected image into app-private cover storage, separate from managed PDFs. */
 export async function storeBookCover(sourceUri: string, fileName: string): Promise<string> {
   try {
-    if (!libraryDirectory.exists) libraryDirectory.create({ intermediates: true });
-    if (!coversDirectory.exists) coversDirectory.create({ intermediates: true });
+    const libraryDir = libraryDirectory();
+    const coversDir = coversDirectory();
+    if (!libraryDir.exists) libraryDir.create({ intermediates: true });
+    if (!coversDir.exists) coversDir.create({ intermediates: true });
     const extension = /\.(jpe?g|png|webp|gif|heic)$/i.exec(fileName)?.[0]?.toLowerCase() ?? '.img';
-    const destination = new File(coversDirectory, `${createId()}${extension}`);
+    const destination = new File(coversDir, `${createId()}${extension}`);
     await LegacyFileSystem.copyAsync({ from: sourceUri, to: destination.uri });
     if (!destination.exists || destination.size <= 0) {
       if (destination.exists) destination.delete();
@@ -156,12 +165,13 @@ async function readRegistry(): Promise<{ documents: ImportedDocument[]; corrupte
 }
 
 export async function listImportedDocuments(): Promise<ImportedDocument[]> {
-  if (!libraryDirectory.exists) libraryDirectory.create({ intermediates: true });
+  const libraryDir = libraryDirectory();
+  if (!libraryDir.exists) libraryDir.create({ intermediates: true });
   await migrateLegacyCatalog(readRegistry, (document) => {
-    const file = new File(libraryDirectory, document.internalFileName);
+    const file = new File(libraryDir, document.internalFileName);
     return file.exists ? file.uri : null;
   });
-  const files = libraryDirectory.list().filter((entry): entry is File => entry instanceof File);
+  const files = libraryDir.list().filter((entry): entry is File => entry instanceof File);
   for (const file of files) {
     if (/^(?:import|documents)-[\da-f-]+\.tmp$/i.test(file.name)) file.delete();
   }
@@ -183,7 +193,7 @@ export async function listImportedDocuments(): Promise<ImportedDocument[]> {
   for (const file of files) {
     const recovered = recoveredDocument(file);
     if (recovered && !documentsById.has(recovered.id)) {
-      const file = new File(libraryDirectory, recovered.internalFileName);
+      const file = new File(libraryDir, recovered.internalFileName);
       await insertBook({
         id: recovered.id,
         title: recovered.originalName,
@@ -213,7 +223,8 @@ export async function importPdf(sourceUri: string, originalName: string, reporte
     throw new DocumentStorageError('invalid_pdf', 'Selecciona un archivo con formato PDF.');
   }
 
-  if (!libraryDirectory.exists) libraryDirectory.create({ intermediates: true });
+  const libraryDir = libraryDirectory();
+  if (!libraryDir.exists) libraryDir.create({ intermediates: true });
 
   try {
     const sizeBytes = reportedSize && reportedSize > 0 ? reportedSize : undefined;
@@ -232,18 +243,18 @@ export async function importPdf(sourceUri: string, originalName: string, reporte
     }
     let id = createId();
     let internalFileName = `${id}--${encodeURIComponent(name)}`;
-    let temporary = new File(libraryDirectory, `import-${id}.tmp`);
+    let temporary = new File(libraryDir, `import-${id}.tmp`);
     while (
       existingBooks.some((book) => book.id === id) ||
-      new File(libraryDirectory, internalFileName).exists ||
+      new File(libraryDir, internalFileName).exists ||
       temporary.exists
     ) {
       id = createId();
       internalFileName = `${id}--${encodeURIComponent(name)}`;
-      temporary = new File(libraryDirectory, `import-${id}.tmp`);
+      temporary = new File(libraryDir, `import-${id}.tmp`);
     }
 
-    const destination = new File(libraryDirectory, internalFileName);
+    const destination = new File(libraryDir, internalFileName);
     try {
       // Copy the original SAF content:// URI. The DocumentPicker cache copy may be
       // outside this Expo Go experience's FileSystem permission scope.

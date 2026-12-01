@@ -7,10 +7,22 @@
         "buildType": "apk"
       }
     },
+    "hyggewick_devs": {
+      "extends": "development",
+      "env": {
+        "APP_VARIANT": "hyggewick_devs"
+      }
+    },
     "preview": {
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      }
+    },
+    "hyggewick_test": {
+      "extends": "preview",
+      "env": {
+        "APP_VARIANT": "hyggewick_test"
       }
     }
   }

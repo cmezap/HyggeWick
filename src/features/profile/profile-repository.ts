@@ -90,11 +90,15 @@ export async function saveReaderProfile(changes: Pick<ReaderProfile, 'name' | 't
   return getReaderProfile();
 }
 
-const avatarDirectory = new Directory(Paths.document, 'hyggewick-profile');
+function avatarDirectory() {
+  return new Directory(Paths.document, 'hyggewick-profile');
+}
+
 export async function storeProfileAvatar(sourceUri: string, fileName: string) {
-  if (!avatarDirectory.exists) avatarDirectory.create({ intermediates: true });
+  const avatarDir = avatarDirectory();
+  if (!avatarDir.exists) avatarDir.create({ intermediates: true });
   const extension = /\.(jpe?g|png|webp|gif|heic)$/i.exec(fileName)?.[0]?.toLowerCase() ?? '.img';
-  const destination = new File(avatarDirectory, `avatar-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}${extension}`);
+  const destination = new File(avatarDir, `avatar-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}${extension}`);
   await LegacyFileSystem.copyAsync({ from: sourceUri, to: destination.uri });
   if (!destination.exists || destination.size <= 0) {
     if (destination.exists) destination.delete();
@@ -103,7 +107,7 @@ export async function storeProfileAvatar(sourceUri: string, fileName: string) {
   const db = await database();
   const previous = await db.getFirstAsync<{ avatar_uri: string | null }>('SELECT avatar_uri FROM reader_profile WHERE profile_id = 1');
   await db.runAsync('UPDATE reader_profile SET avatar_uri = ?, updated_at = ? WHERE profile_id = 1', destination.uri, new Date().toISOString());
-  if (previous?.avatar_uri?.startsWith(avatarDirectory.uri)) {
+  if (previous?.avatar_uri?.startsWith(avatarDir.uri)) {
     try { const oldFile = new File(previous.avatar_uri); if (oldFile.exists) oldFile.delete(); } catch { /* Keep a profile update if old media cleanup fails. */ }
   }
   return destination.uri;
