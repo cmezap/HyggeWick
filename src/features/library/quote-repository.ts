@@ -82,6 +82,17 @@ export async function getFavoriteQuotes(bookId: string): Promise<FavoriteQuote[]
   return rows.map(fromRow);
 }
 
+export async function getLatestAvailableQuote(): Promise<FavoriteQuote | null> {
+  const db = await database();
+  const row = await db.getFirstAsync<Record<string, unknown>>(`
+    SELECT quote.* FROM favorite_quotes AS quote
+    JOIN books AS book ON book.id = quote.book_id
+    WHERE book.status = 'available'
+    ORDER BY quote.created_at DESC, quote.id DESC LIMIT 1
+  `);
+  return row ? fromRow(row) : null;
+}
+
 export async function addFavoriteQuote(input: NewFavoriteQuote): Promise<FavoriteQuote> {
   const text = input.text.trim();
   if (!text) throw new Error('La frase no puede estar vacía.');

@@ -1,18 +1,16 @@
-import { router, useLocalSearchParams, type Href } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Button } from '@/components/ui';
+import { getReaderReturnHref } from '@/features/library/reader-return';
 import { Spacing } from '@/theme';
 
 export default function ReaderWebScreen() {
-  const { returnTo } = useLocalSearchParams<{ returnTo?: string | string[] }>();
+  const { returnTo, bookId } = useLocalSearchParams<{ returnTo?: string | string[]; bookId?: string | string[] }>();
   const origin = Array.isArray(returnTo) ? returnTo[0] : returnTo;
-  const goBack = () => {
-    if (origin?.startsWith('/') && !origin.startsWith('//') && !origin.includes('..')) router.replace(origin as Href);
-    else if (router.canGoBack()) router.back();
-    else router.replace('/');
-  };
+  const id = Array.isArray(bookId) ? bookId[0] : bookId;
+  const goBack = () => router.navigate(getReaderReturnHref(origin, id));
   return (
     <ThemedView style={{ flex: 1, padding: Spacing.four, justifyContent: 'center', alignItems: 'center', gap: Spacing.three }}>
       <ThemedText type="subtitle">El lector PDF está disponible en Android</ThemedText>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, IconButton } from '@/components/ui';
@@ -17,6 +18,7 @@ export function ReadingNoteEditor({ visible, bookTitle, page, note, initialConte
   onSave: (input: { title: string; content: string }) => Promise<void>;
 }) {
   const theme = useTheme();
+  const reduceMotion = useReducedMotion();
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [originalTitle, setOriginalTitle] = useState('');
@@ -59,7 +61,7 @@ export function ReadingNoteEditor({ visible, bookTitle, page, note, initialConte
     }
   };
 
-  return <Modal visible={visible} transparent animationType="fade" onRequestClose={requestClose}>
+  return <Modal visible={visible} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={requestClose}>
     <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <Pressable accessibilityLabel="Cerrar ventana" style={styles.modalBackdrop} onPress={requestClose} />
       <View style={[styles.noteModal, { backgroundColor: theme.surface, borderColor: theme.border }]}>

@@ -1,14 +1,16 @@
-import { type HighlightTappedEventPayload, type OnErrorEventPayload, type OnPageChangedEventPayload, type SelectionUnavailableEventPayload, type TextSelectionCancelledEventPayload, type TextSelectionEventPayload } from '@kishannareshpal/expo-pdf';
+import { type HighlightTappedEventPayload, type OnErrorEventPayload, type OnPageChangedEventPayload, type SelectionUnavailableEventPayload, type TextSelectionCancelledEventPayload } from '@kishannareshpal/expo-pdf';
 import { File } from 'expo-file-system';
-import { router, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { SymbolView } from 'expo-symbols';
+import { useReducedMotion } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { ReadingNoteEditor } from '@/components/reading-note-editor';
-import { ReaderPdfView, type PdfChapterItem, type ReaderLoadCompleteEvent } from '@/components/reader-pdf-view';
+import { ReaderSettings } from '@/components/reader-settings';
+import { ReaderPdfView, type PdfChapterItem, type ReaderLoadCompleteEvent, type ReaderSelectionEvent } from '@/components/reader-pdf-view';
 import { Button, IconButton } from '@/components/ui';
 import { useTheme } from '@/hooks/use-theme';
 import { addBookReadingTime, formatReadingTime, getBookById, updateLastOpenedAt, updateReadingProgress, type Book } from '@/features/library/book-repository';
@@ -16,20 +18,22 @@ import { addFavoriteQuote, getFavoriteQuotes, type FavoriteQuote } from '@/featu
 import { getReadingBookmarkAtPage, getReadingBookmarks, saveReadingBookmark, type ReadingBookmark } from '@/features/library/bookmark-repository';
 import { createReadingNote, getReadingNotes, type ReadingNote } from '@/features/library/reading-note-repository';
 import { deleteReadingHighlight, getReadingHighlights, HIGHLIGHT_COLORS, mergeContinuousHighlightRects, saveReadingHighlight, updateReadingHighlightColor, type ReadingHighlight } from '@/features/library/highlight-repository';
-import { DEFAULT_READER_PREFERENCES, getReaderPreferences, saveReaderPreferences, type ReaderColorMode, type ReaderPaddingPreset, type ReaderPreferences } from '@/features/library/reader-preferences';
+import { DEFAULT_READER_PREFERENCES, getReaderPreferences, saveReaderPreferences, type ReaderPaddingPreset, type ReaderPreferences } from '@/features/library/reader-preferences';
+import { getReaderReturnHref } from '@/features/library/reader-return';
 import { recordReadingActivity } from '@/features/profile/profile-repository';
 import { Borders, Spacing } from '@/theme';
 
-function paddingForPreset(preset: ReaderPaddingPreset) {
-  if (preset === 'none') return { top: 0, right: 0, bottom: 0, left: 0 };
-  if (preset === 'moderate') return { top: 14, right: 14, bottom: 14, left: 14 };
-  return { top: 8, right: 8, bottom: 8, left: 8 };
-}
+const readerInsets: Record<ReaderPaddingPreset, { minimum: number; widthRatio: number; maximum: number; verticalMaximum: number }> = {
+  none: { minimum: 0, widthRatio: 0, maximum: 0, verticalMaximum: 0 },
+  compact: { minimum: 8, widthRatio: 0.025, maximum: 32, verticalMaximum: 12 },
+  moderate: { minimum: 14, widthRatio: 0.045, maximum: 56, verticalMaximum: 20 },
+};
 
 type LoadState = 'loading' | 'ready' | 'missing' | 'error';
 type AnnotationTab = 'chapters' | 'bookmarks' | 'highlights' | 'notes';
 export default function ReaderScreen() {
   const theme = useTheme();
+  const reduceMotion = useReducedMotion();
   const { width, height } = useWindowDimensions();
   const landscape = width > height;
   const { bookId, returnTo, openId, page: pageParam } = useLocalSearchParams<{ bookId?: string | string[]; returnTo?: string | string[]; openId?: string | string[]; page?: string | string[] }>();
@@ -48,13 +52,11 @@ export default function ReaderScreen() {
   const [actionsMenuVisible, setActionsMenuVisible] = useState(false);
   const [annotationsMenuVisible, setAnnotationsMenuVisible] = useState(false);
   const [settingsMenuVisible, setSettingsMenuVisible] = useState(false);
-  const [openSettingsSections, setOpenSettingsSections] = useState<Record<'appearance' | 'layout' | 'reading', boolean>>({
-    appearance: true,
-    layout: true,
-    reading: false,
-  });
   const [activeAnnotationTab, setActiveAnnotationTab] = useState<AnnotationTab>('chapters');
   const [prefs, setPrefs] = useState<ReaderPreferences>(DEFAULT_READER_PREFERENCES);
+  const inset = readerInsets[prefs.paddingPreset];
+  const horizontalInset = Math.min(inset.maximum, Math.max(inset.minimum, Math.round(width * inset.widthRatio)));
+  const verticalInset = Math.min(inset.verticalMaximum, horizontalInset);
   const [returnJumpPage, setReturnJumpPage] = useState<number | null>(null);
   const [annotationListsLoading, setAnnotationListsLoading] = useState(false);
   const [highlightsLoading, setHighlightsLoading] = useState(false);
@@ -77,7 +79,8 @@ export default function ReaderScreen() {
   const [quotes, setQuotes] = useState<FavoriteQuote[]>([]);
   const [notes, setNotes] = useState<ReadingNote[]>([]);
   const [chapters, setChapters] = useState<PdfChapterItem[]>([]);
-  const [selection, setSelection] = useState<TextSelectionEventPayload | null>(null);
+  const [selection, setSelection] = useState<ReaderSelectionEvent | null>(null);
+  const [selectionMenuAtBottom, setSelectionMenuAtBottom] = useState(false);
   const [selectionMenuVisible, setSelectionMenuVisible] = useState(false);
   const [highlightPaletteVisible, setHighlightPaletteVisible] = useState(false);
   const [continuousHighlight, setContinuousHighlight] = useState(true);
@@ -175,30 +178,33 @@ export default function ReaderScreen() {
     };
   }, []);
 
-  const flushPendingProgress = () => {
+  const flushPendingProgress = useCallback(() => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = null;
     const pending = pendingProgress.current;
     if (pending) void updateReadingProgress(pending.id, pending.page, pending.total);
-  };
+  }, []);
   const scheduleProgressSave = (bookId: string, nextPage: number, total: number) => {
     pendingProgress.current = { id: bookId, page: nextPage, total };
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(flushPendingProgress, 700);
   };
 
-  const returnToOrigin = () => {
+  const returnToOrigin = useCallback(() => {
     flushPendingProgress();
     flushReadingTime();
     sessionStartedAtRef.current = null;
-    if (origin?.startsWith('/') && !origin.startsWith('//') && !origin.includes('..')) {
-      router.replace(origin as Href);
-    } else if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/');
-    }
-  };
+    router.navigate(getReaderReturnHref(origin, id));
+  }, [flushPendingProgress, flushReadingTime, id, origin]);
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'android') return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      returnToOrigin();
+      return true;
+    });
+    return () => back.remove();
+  }, [returnToOrigin]));
 
   useEffect(() => {
     let active = true;
@@ -380,9 +386,6 @@ export default function ReaderScreen() {
     return true;
   };
 
-  const toggleSettingsSection = (section: 'appearance' | 'layout' | 'reading') => {
-    setOpenSettingsSections((current) => ({ ...current, [section]: !current[section] }));
-  };
 
   const openAnnotationPage = (targetPage: number) => {
     const previousPage = page;
@@ -442,10 +445,11 @@ export default function ReaderScreen() {
     }
   };
 
-  const handleTextSelection = (event: TextSelectionEventPayload) => {
+  const handleTextSelection = (event: ReaderSelectionEvent) => {
     if (!mounted.current) return;
     const selectionPage = event.pageIndex + 1;
     setSelection(event);
+    if (event.phase === 'started') setSelectionMenuAtBottom(event.menuAtBottom === true);
     setSelectedHighlight(null);
     setSelectionMenuVisible(true);
     setControlsVisible(true);
@@ -689,16 +693,19 @@ export default function ReaderScreen() {
           readerTouchMoved.current = false;
         }}>
         {loadState === 'ready' && book ? (
-          <ReaderPdfView key={`${book.id}:${openInstance ?? 'direct'}`} style={styles.pdf} uri={book.filePath}
-            fitMode={prefs.fitMode} horizontal={prefs.horizontal} pagingEnabled={prefs.horizontal}
-            pageGap={prefs.pageGapEnabled ? 12 : 0} contentPadding={paddingForPreset(prefs.paddingPreset)}
-            colorMode={prefs.colorMode} keepScreenOn={prefs.keepAwake} doubleTapToZoom
-            initialPage={startPage ?? book.currentPage} withAnimation={pageJumpAnimated} targetPage={requestedPage}
-            highlightsJson={highlightsJson} selectionClearToken={selectionClearToken} selectionCopyRequest={selectionCopyRequest}
-            onLoadComplete={handlePdfLoaded} onPageChanged={handlePageChanged} onError={handlePdfError}
-            onTextSelectionStarted={handleTextSelection} onTextSelectionChanged={handleTextSelection}
-            onTextSelectionCancelled={handleSelectionCancelled} onSelectionUnavailable={handleSelectionUnavailable}
-            onHighlightTapped={handleHighlightTapped} />
+          // Fit the PDF inside a clipped viewport so margins stay outside the document's drawing and touch coordinates.
+          <View style={[styles.pdfViewport, { left: horizontalInset, right: horizontalInset, top: verticalInset, bottom: verticalInset }]}>
+            <ReaderPdfView key={`${book.id}:${openInstance ?? 'direct'}`} style={styles.pdf} uri={book.filePath}
+              fitMode={prefs.fitMode} horizontal={prefs.horizontal} pagingEnabled={prefs.horizontal}
+              pageGap={prefs.pageGapEnabled ? 12 : 0}
+              colorMode={prefs.colorMode} keepScreenOn={prefs.keepAwake} doubleTapToZoom
+              initialPage={startPage ?? book.currentPage} withAnimation={pageJumpAnimated} targetPage={requestedPage}
+              highlightsJson={highlightsJson} selectionClearToken={selectionClearToken} selectionCopyRequest={selectionCopyRequest}
+              onLoadComplete={handlePdfLoaded} onPageChanged={handlePageChanged} onError={handlePdfError}
+              onTextSelectionStarted={handleTextSelection} onTextSelectionChanged={handleTextSelection}
+              onTextSelectionCancelled={handleSelectionCancelled} onSelectionUnavailable={handleSelectionUnavailable}
+              onHighlightTapped={handleHighlightTapped} />
+          </View>
         ) : (
           <View style={styles.state}>
             {loadState === 'loading' ? <ActivityIndicator color={theme.accent} /> : null}
@@ -889,207 +896,8 @@ export default function ReaderScreen() {
             </ScrollView>
           </View>
         </View> : null}
-        <Modal visible={settingsMenuVisible && loadState === 'ready'} animationType="slide" presentationStyle="fullScreen"
-          onRequestClose={() => setSettingsMenuVisible(false)}>
-          <ThemedView style={styles.settingsFullScreen}>
-            <View style={[styles.settingsTopBar, { backgroundColor: theme.navigation, borderBottomColor: theme.divider }]}>
-              <IconButton accessibilityLabel="Cerrar configuración" variant="subtle" onPress={() => setSettingsMenuVisible(false)}
-                icon={<SymbolView name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }} size={21} tintColor={theme.accent} />} />
-              <View style={styles.settingsTopCopy}>
-                <ThemedText type="subtitle">Configuración de lectura</ThemedText>
-                <ThemedText type="small" themeColor="textMuted">Ajustes guardados automáticamente</ThemedText>
-              </View>
-            </View>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.settingsScrollContent}>
-              <View style={[styles.accordionCard, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
-                <Pressable accessibilityRole="button" onPress={() => toggleSettingsSection('appearance')} style={styles.accordionHeader}>
-                  <View style={styles.accordionHeaderLeft}>
-                    <View style={[styles.accordionIconWrap, { backgroundColor: theme.surfaceSelected }]}>
-                      <SymbolView name={{ ios: 'paintpalette', android: 'palette', web: 'palette' }} size={18} tintColor={theme.accent} />
-                    </View>
-                    <View style={styles.accordionTitleCopy}>
-                      <ThemedText type="smallBold">Apariencia y color</ThemedText>
-                      <ThemedText type="small" themeColor="textMuted">
-                        {prefs.colorMode === 'day' ? 'Día' : prefs.colorMode === 'night' ? 'Noche' : prefs.colorMode === 'night_contrast' ? 'Contraste' : prefs.colorMode === 'sepia' ? 'Sepia' : 'Grises'} · {prefs.keepAwake ? 'Pantalla encendida' : 'Pantalla normal'}
-                      </ThemedText>
-                    </View>
-                  </View>
-                  <SymbolView name={{ ios: openSettingsSections.appearance ? 'chevron.up' : 'chevron.down', android: openSettingsSections.appearance ? 'expand_less' : 'expand_more', web: openSettingsSections.appearance ? 'expand_less' : 'expand_more' }} size={18} tintColor={theme.textSecondary} />
-                </Pressable>
-                {openSettingsSections.appearance ? (
-                  <View style={[styles.accordionBody, { borderTopColor: theme.divider }]}>
-                    <View style={styles.settingsGroup}>
-                      <ThemedText type="smallBold" themeColor="textMuted">MODO DE COLOR</ThemedText>
-                      <View style={styles.settingsOptionsRow}>
-                        {([
-                          { value: 'day', label: 'Día' },
-                          { value: 'night', label: 'Noche' },
-                          { value: 'night_contrast', label: 'Contraste' },
-                          { value: 'sepia', label: 'Sepia' },
-                          { value: 'grayscale', label: 'Grises' },
-                        ] as { value: ReaderColorMode; label: string }[]).map((opt) => {
-                          const active = prefs.colorMode === opt.value;
-                          return (
-                            <Pressable key={opt.value} accessibilityRole="button" onPress={() => updatePreference('colorMode', opt.value)}
-                              style={[styles.settingsChip, { backgroundColor: active ? theme.surfaceSelected : theme.backgroundSecondary, borderColor: active ? theme.accent : theme.border }]}>
-                              <ThemedText type="smallBold" themeColor={active ? 'accent' : 'textSecondary'}>{opt.label}</ThemedText>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-                    <View style={styles.settingsGroup}>
-                      <ThemedText type="smallBold" themeColor="textMuted">PANTALLA</ThemedText>
-                      <View style={styles.settingsOptionsRow}>
-                        {([
-                          { value: true, label: 'Mantener encendida' },
-                          { value: false, label: 'Normal' },
-                        ] as const).map((opt) => {
-                          const active = prefs.keepAwake === opt.value;
-                          return (
-                            <Pressable key={opt.label} accessibilityRole="button" onPress={() => updatePreference('keepAwake', opt.value)}
-                              style={[styles.settingsChip, { backgroundColor: active ? theme.surfaceSelected : theme.backgroundSecondary, borderColor: active ? theme.accent : theme.border }]}>
-                              <ThemedText type="smallBold" themeColor={active ? 'accent' : 'textSecondary'}>{opt.label}</ThemedText>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-                  </View>
-                ) : null}
-              </View>
-
-              <View style={[styles.accordionCard, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
-                <Pressable accessibilityRole="button" onPress={() => toggleSettingsSection('layout')} style={styles.accordionHeader}>
-                  <View style={styles.accordionHeaderLeft}>
-                    <View style={[styles.accordionIconWrap, { backgroundColor: theme.surfaceSelected }]}>
-                      <SymbolView name={{ ios: 'doc.text', android: 'article', web: 'article' }} size={18} tintColor={theme.accent} />
-                    </View>
-                    <View style={styles.accordionTitleCopy}>
-                      <ThemedText type="smallBold">Diseño y páginas</ThemedText>
-                      <ThemedText type="small" themeColor="textMuted">
-                        {prefs.horizontal ? 'Horizontal' : 'Vertical'} · {prefs.paddingPreset === 'none' ? 'Sin margen' : prefs.paddingPreset === 'compact' ? 'Moderado' : 'Amplio'}
-                      </ThemedText>
-                    </View>
-                  </View>
-                  <SymbolView name={{ ios: openSettingsSections.layout ? 'chevron.up' : 'chevron.down', android: openSettingsSections.layout ? 'expand_less' : 'expand_more', web: openSettingsSections.layout ? 'expand_less' : 'expand_more' }} size={18} tintColor={theme.textSecondary} />
-                </Pressable>
-                {openSettingsSections.layout ? (
-                  <View style={[styles.accordionBody, { borderTopColor: theme.divider }]}>
-                    <View style={styles.settingsGroup}>
-                      <ThemedText type="smallBold" themeColor="textMuted">DESPLAZAMIENTO</ThemedText>
-                      <View style={styles.settingsOptionsRow}>
-                        {([
-                          { value: false, label: 'Vertical' },
-                          { value: true, label: 'Horizontal' },
-                        ] as const).map((opt) => {
-                          const active = prefs.horizontal === opt.value;
-                          return (
-                            <Pressable key={opt.label} accessibilityRole="button" onPress={() => updatePreference('horizontal', opt.value)}
-                              style={[styles.settingsChip, { backgroundColor: active ? theme.surfaceSelected : theme.backgroundSecondary, borderColor: active ? theme.accent : theme.border }]}>
-                              <ThemedText type="smallBold" themeColor={active ? 'accent' : 'textSecondary'}>{opt.label}</ThemedText>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-                    <View style={styles.settingsGroup}>
-                      <ThemedText type="smallBold" themeColor="textMuted">AJUSTE DE PÁGINA</ThemedText>
-                      <View style={styles.settingsOptionsRow}>
-                        {([
-                          { value: 'width', label: 'Ancho' },
-                          { value: 'both', label: 'Página completa' },
-                          { value: 'height', label: 'Alto' },
-                        ] as const).map((opt) => {
-                          const active = prefs.fitMode === opt.value;
-                          return (
-                            <Pressable key={opt.value} accessibilityRole="button" onPress={() => updatePreference('fitMode', opt.value)}
-                              style={[styles.settingsChip, { backgroundColor: active ? theme.surfaceSelected : theme.backgroundSecondary, borderColor: active ? theme.accent : theme.border }]}>
-                              <ThemedText type="smallBold" themeColor={active ? 'accent' : 'textSecondary'}>{opt.label}</ThemedText>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-                    <View style={styles.settingsGroup}>
-                      <ThemedText type="smallBold" themeColor="textMuted">ESPACIO ENTRE PÁGINAS</ThemedText>
-                      <View style={styles.settingsOptionsRow}>
-                        {([
-                          { value: true, label: 'Con separación' },
-                          { value: false, label: 'Continuo (sin gap)' },
-                        ] as const).map((opt) => {
-                          const active = prefs.pageGapEnabled === opt.value;
-                          return (
-                            <Pressable key={opt.label} accessibilityRole="button" onPress={() => updatePreference('pageGapEnabled', opt.value)}
-                              style={[styles.settingsChip, { backgroundColor: active ? theme.surfaceSelected : theme.backgroundSecondary, borderColor: active ? theme.accent : theme.border }]}>
-                              <ThemedText type="smallBold" themeColor={active ? 'accent' : 'textSecondary'}>{opt.label}</ThemedText>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-                    <View style={styles.settingsGroup}>
-                      <ThemedText type="smallBold" themeColor="textMuted">MÁRGENES DE PÁGINA</ThemedText>
-                      <View style={styles.settingsOptionsRow}>
-                        {([
-                          { value: 'none', label: 'Sin margen' },
-                          { value: 'compact', label: 'Moderado' },
-                          { value: 'moderate', label: 'Amplio' },
-                        ] as { value: ReaderPaddingPreset; label: string }[]).map((opt) => {
-                          const active = prefs.paddingPreset === opt.value;
-                          return (
-                            <Pressable key={opt.value} accessibilityRole="button" onPress={() => updatePreference('paddingPreset', opt.value)}
-                              style={[styles.settingsChip, { backgroundColor: active ? theme.surfaceSelected : theme.backgroundSecondary, borderColor: active ? theme.accent : theme.border }]}>
-                              <ThemedText type="smallBold" themeColor={active ? 'accent' : 'textSecondary'}>{opt.label}</ThemedText>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-                  </View>
-                ) : null}
-              </View>
-
-              <View style={[styles.accordionCard, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
-                <Pressable accessibilityRole="button" onPress={() => toggleSettingsSection('reading')} style={styles.accordionHeader}>
-                  <View style={styles.accordionHeaderLeft}>
-                    <View style={[styles.accordionIconWrap, { backgroundColor: theme.surfaceSelected }]}>
-                      <SymbolView name={{ ios: 'highlighter', android: 'ink_highlighter', web: 'ink_highlighter' }} size={18} tintColor={theme.accent} />
-                    </View>
-                    <View style={styles.accordionTitleCopy}>
-                      <ThemedText type="smallBold">Lectura y resaltado</ThemedText>
-                      <ThemedText type="small" themeColor="textMuted">
-                        {prefs.continuousHighlight ? 'Resaltado continuo (Word)' : 'Resaltado exacto'}
-                      </ThemedText>
-                    </View>
-                  </View>
-                  <SymbolView name={{ ios: openSettingsSections.reading ? 'chevron.up' : 'chevron.down', android: openSettingsSections.reading ? 'expand_less' : 'expand_more', web: openSettingsSections.reading ? 'expand_less' : 'expand_more' }} size={18} tintColor={theme.textSecondary} />
-                </Pressable>
-                {openSettingsSections.reading ? (
-                  <View style={[styles.accordionBody, { borderTopColor: theme.divider }]}>
-                    <View style={styles.settingsGroup}>
-                      <ThemedText type="smallBold" themeColor="textMuted">ESTILO DE RESALTADO</ThemedText>
-                      <View style={styles.settingsOptionsRow}>
-                        {([
-                          { value: true, label: 'Continuo (Word)' },
-                          { value: false, label: 'Exacto' },
-                        ] as const).map((opt) => {
-                          const active = prefs.continuousHighlight === opt.value;
-                          return (
-                            <Pressable key={opt.label} accessibilityRole="button" onPress={() => updatePreference('continuousHighlight', opt.value)}
-                              style={[styles.settingsChip, { backgroundColor: active ? theme.surfaceSelected : theme.backgroundSecondary, borderColor: active ? theme.accent : theme.border }]}>
-                              <ThemedText type="smallBold" themeColor={active ? 'accent' : 'textSecondary'}>{opt.label}</ThemedText>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-                  </View>
-                ) : null}
-              </View>
-            </ScrollView>
-          </ThemedView>
-        </Modal>
+        <ReaderSettings visible={settingsMenuVisible && loadState === 'ready'} preferences={prefs}
+          onChange={updatePreference} onClose={() => setSettingsMenuVisible(false)} />
         {returnJumpPage != null && loadState === 'ready' && !selectionMenuVisible && !selectedHighlight ? (
           <View style={[styles.returnJumpContainer, { bottom: controlsVisible ? 82 : Spacing.three }]}>
             <Pressable accessibilityRole="button" accessibilityLabel={`Volver a página ${returnJumpPage}`}
@@ -1109,9 +917,11 @@ export default function ReaderScreen() {
             </Pressable>
           </View>
         ) : null}
-        {selectionMenuVisible && selection ? <View style={[styles.selectionMenu, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
+        {selectionMenuVisible && selection ? <View style={[styles.selectionMenu, selectionMenuAtBottom && styles.selectionMenuBottom, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
           <ThemedText type="smallBold" numberOfLines={2} style={styles.selectionPreview}>{selection.text}</ThemedText>
-          <ThemedText type="small" themeColor="textMuted">Página {selection.pageIndex + 1} · toca otra palabra para ampliar</ThemedText>
+          <ThemedText type="small" themeColor="textMuted">
+            Página {selection.pageIndex + 1} · {selection.menuAtBottom === undefined ? 'toca otra palabra para ampliar' : 'arrastra los tiradores o toca otra palabra'}
+          </ThemedText>
           <View style={styles.selectionActions}>
             <Pressable accessibilityRole="button" accessibilityLabel="Elegir color de resaltado" disabled={savingHighlight}
               onPress={() => setHighlightPaletteVisible((visible) => !visible)} style={[styles.markerAction, { backgroundColor: theme.surfaceSelected }]}>
@@ -1182,7 +992,7 @@ export default function ReaderScreen() {
       </View>
       </KeyboardAvoidingView>
 
-      <Modal visible={quoteModalVisible} transparent animationType="fade" onRequestClose={() => setQuoteModalVisible(false)}>
+      <Modal visible={quoteModalVisible} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={() => setQuoteModalVisible(false)}>
         <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <Pressable accessibilityLabel="Cerrar ventana" style={styles.modalBackdrop} onPress={() => setQuoteModalVisible(false)} />
           <View style={[styles.quoteModal, { backgroundColor: theme.surface, borderColor: theme.border }]}>
@@ -1208,7 +1018,7 @@ export default function ReaderScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      <Modal visible={bookmarkModalVisible} transparent animationType="fade" onRequestClose={() => setBookmarkModalVisible(false)}>
+      <Modal visible={bookmarkModalVisible} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={() => setBookmarkModalVisible(false)}>
         <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <Pressable accessibilityLabel="Cerrar ventana" style={styles.modalBackdrop} onPress={() => setBookmarkModalVisible(false)} />
           <View style={[styles.quoteModal, { backgroundColor: theme.surface, borderColor: theme.border }] }>
@@ -1246,6 +1056,7 @@ const styles = StyleSheet.create({
   title: { flex: 1, textAlign: 'center' },
   timerPill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: Spacing.two, paddingVertical: 4, borderRadius: 999, borderWidth: Borders.subtle },
   readingArea: { flex: 1, minHeight: 0, position: 'relative', backgroundColor: '#090711' },
+  pdfViewport: { position: 'absolute', overflow: 'hidden' },
   pdf: { flex: 1 },
   state: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.four, gap: Spacing.three },
   controls: { position: 'absolute', left: Spacing.two, right: Spacing.two, bottom: Spacing.two, minHeight: 58, paddingHorizontal: Spacing.two, paddingVertical: Spacing.one, borderRadius: 22, borderWidth: Borders.subtle, flexDirection: 'row', gap: Spacing.one, alignItems: 'center', elevation: 12, shadowColor: '#000', shadowOpacity: 0.24, shadowRadius: 14, shadowOffset: { width: 0, height: 5 } },
@@ -1273,23 +1084,11 @@ const styles = StyleSheet.create({
   highlightColorStrip: { width: 5, alignSelf: 'stretch', borderRadius: 4, minHeight: 24 },
   annotationEmptyState: { alignItems: 'center', justifyContent: 'center', paddingVertical: Spacing.five, paddingHorizontal: Spacing.three, gap: Spacing.one },
   annotationEmptyCopy: { textAlign: 'center', lineHeight: 19 },
-  settingsFullScreen: { flex: 1 },
-  settingsTopBar: { minHeight: 62, paddingHorizontal: Spacing.two, paddingTop: Spacing.two, paddingBottom: Spacing.two, flexDirection: 'row', alignItems: 'center', gap: Spacing.two, borderBottomWidth: Borders.subtle },
-  settingsTopCopy: { flex: 1, minWidth: 0, gap: 2 },
-  settingsScrollContent: { padding: Spacing.three, gap: Spacing.three, maxWidth: 640, width: '100%', alignSelf: 'center' },
-  accordionCard: { borderRadius: 18, borderWidth: Borders.subtle, overflow: 'hidden' },
-  accordionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: Spacing.three, gap: Spacing.two },
-  accordionHeaderLeft: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  accordionIconWrap: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  accordionTitleCopy: { flex: 1, minWidth: 0, gap: 2 },
-  accordionBody: { padding: Spacing.three, gap: Spacing.three, borderTopWidth: Borders.subtle },
-  settingsGroup: { gap: Spacing.one },
-  settingsOptionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.one },
-  settingsChip: { minHeight: 36, paddingHorizontal: Spacing.two, borderRadius: 12, borderWidth: Borders.subtle, alignItems: 'center', justifyContent: 'center' },
   returnJumpContainer: { position: 'absolute', alignSelf: 'center', zIndex: 4, flexDirection: 'row', alignItems: 'center', gap: 6 },
   returnJumpPill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: Spacing.three, paddingVertical: 8, borderRadius: 18, borderWidth: Borders.subtle, elevation: 10 },
   returnJumpDismiss: { width: 32, height: 32, borderRadius: 16, borderWidth: Borders.subtle, alignItems: 'center', justifyContent: 'center', elevation: 10 },
   selectionMenu: { position: 'absolute', zIndex: 6, top: 70, left: Spacing.two, right: Spacing.two, alignSelf: 'center', maxWidth: 620, borderWidth: Borders.subtle, borderRadius: 16, paddingHorizontal: Spacing.two, paddingVertical: Spacing.one, gap: 4, elevation: 12 },
+  selectionMenuBottom: { top: undefined, bottom: 82 },
   selectionPreview: { lineHeight: 21 }, selectionActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, flexWrap: 'wrap' },
   markerAction: { width: 42, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   highlightPalette: { alignSelf: 'flex-start', maxWidth: '100%', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.one, borderWidth: Borders.subtle, borderRadius: 18, paddingHorizontal: Spacing.one, paddingVertical: 2, elevation: 14 },

@@ -153,20 +153,6 @@ function ResponsiveTabList({
         <View style={styles.destinations}>{children}</View>
       )}
 
-      {wide ? (
-        <View style={[styles.sidebarBottom, { borderTopColor: theme.divider }]}>
-          <Pressable style={[styles.settingsRow, { borderRadius: Radii.large }]}>
-            <SymbolView
-              name={{ ios: 'gearshape.fill', android: 'settings', web: 'settings' }}
-              size={20}
-              tintColor={theme.textMuted}
-            />
-            <ThemedText type="small" style={{ color: theme.textMuted }}>
-              Ajustes
-            </ThemedText>
-          </Pressable>
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -198,10 +184,6 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: Spacing.one,
   },
-  sidebarBottom: {
-    paddingTop: Spacing.two,
-    borderTopWidth: Borders.subtle,
-  },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -219,14 +201,6 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     fontWeight: '700',
     letterSpacing: 0.1,
-  },
-  settingsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-    borderRadius: Radii.medium,
   },
   destinations: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   wideDestinations: { flexDirection: 'column', alignItems: 'stretch', gap: 2 },

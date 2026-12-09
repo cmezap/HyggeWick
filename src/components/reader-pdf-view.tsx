@@ -2,7 +2,6 @@ import { requireNativeView } from 'expo';
 import { useEffect, useState, type ComponentType } from 'react';
 import { StyleSheet, type NativeSyntheticEvent, type ViewProps } from 'react-native';
 import type {
-  ContentPadding,
   FitMode,
   HighlightTappedEventPayload,
   OnErrorEventPayload,
@@ -16,6 +15,7 @@ import type { ReaderColorMode } from '@/features/library/reader-preferences';
 
 export type PdfChapterItem = { title: string; page: number; level: number };
 export type ReaderLoadCompleteEvent = OnLoadCompleteEventPayload & { tableOfContents?: PdfChapterItem[] };
+export type ReaderSelectionEvent = TextSelectionEventPayload & { menuAtBottom?: boolean };
 
 type NativeReaderPdfProps = ViewProps & {
   uri?: string;
@@ -23,7 +23,6 @@ type NativeReaderPdfProps = ViewProps & {
   horizontal?: boolean;
   pagingEnabled?: boolean;
   pageGap?: number;
-  contentPadding?: ContentPadding;
   pageColorInverted?: boolean;
   colorMode?: ReaderColorMode;
   keepScreenOn?: boolean;
@@ -37,8 +36,8 @@ type NativeReaderPdfProps = ViewProps & {
   onLoadComplete?: (event: NativeSyntheticEvent<ReaderLoadCompleteEvent>) => void;
   onPageChanged?: (event: NativeSyntheticEvent<OnPageChangedEventPayload>) => void;
   onError?: (event: NativeSyntheticEvent<OnErrorEventPayload>) => void;
-  onTextSelectionStarted?: (event: NativeSyntheticEvent<TextSelectionEventPayload>) => void;
-  onTextSelectionChanged?: (event: NativeSyntheticEvent<TextSelectionEventPayload>) => void;
+  onTextSelectionStarted?: (event: NativeSyntheticEvent<ReaderSelectionEvent>) => void;
+  onTextSelectionChanged?: (event: NativeSyntheticEvent<ReaderSelectionEvent>) => void;
   onTextSelectionCancelled?: (event: NativeSyntheticEvent<TextSelectionCancelledEventPayload>) => void;
   onSelectionUnavailable?: (event: NativeSyntheticEvent<SelectionUnavailableEventPayload>) => void;
   onHighlightTapped?: (event: NativeSyntheticEvent<HighlightTappedEventPayload>) => void;
@@ -51,8 +50,8 @@ type ReaderPdfViewProps = Omit<NativeReaderPdfProps, 'uri' | 'onLoadComplete' | 
   onLoadComplete?: (event: ReaderLoadCompleteEvent) => void;
   onPageChanged?: (event: OnPageChangedEventPayload) => void;
   onError?: (event: OnErrorEventPayload) => void;
-  onTextSelectionStarted?: (event: TextSelectionEventPayload) => void;
-  onTextSelectionChanged?: (event: TextSelectionEventPayload) => void;
+  onTextSelectionStarted?: (event: ReaderSelectionEvent) => void;
+  onTextSelectionChanged?: (event: ReaderSelectionEvent) => void;
   onTextSelectionCancelled?: (event: TextSelectionCancelledEventPayload) => void;
   onSelectionUnavailable?: (event: SelectionUnavailableEventPayload) => void;
   onHighlightTapped?: (event: HighlightTappedEventPayload) => void;

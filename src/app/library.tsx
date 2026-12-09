@@ -1,4 +1,4 @@
-import * as DocumentPicker from 'expo-document-picker';
+import { pickPdf } from '@/features/library/pick-pdf';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
@@ -15,15 +15,14 @@ import { ThemedView } from '@/components/themed-view';
 import { Button, IconButton, Surface } from '@/components/ui';
 import { useTheme } from '@/hooks/use-theme';
 import { Borders, Layout, Radii, Spacing, Typography } from '@/theme';
-import { DocumentStorageError, getLibraryBooks, importPdf, removeImportedDocument, type ImportedDocument } from '@/features/library/document-storage';
+import { getLibraryGridLayout, LibraryContentPadding as CONTENT_PADDING } from '@/theme/layout';
+import { DocumentStorageError, getLibraryBooks, removeImportedDocument, type ImportedDocument } from '@/features/library/document-storage';
 import { formatReadingTime, setBookFavorite, type Book } from '@/features/library/book-repository';
 
 type SortMode = 'recent' | 'title-asc' | 'title-desc' | 'opened';
 type FilterMode = 'all' | 'favorites';
 
 const HERO_IMAGE = require('../../assets/images/Hero_Biblioteca.png');
-
-const CONTENT_PADDING = 27; // Layout.phoneHorizontalMargin (24) + ~10%
 
 function formatFileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -64,19 +63,12 @@ export default function LibraryScreen() {
   const effectiveWidth = containerWidth ?? (hasSidebar ? Math.max(0, windowWidth - 196) : windowWidth);
 
   const isWide = effectiveWidth >= 600;
-  // En landscape o pantallas anchas limitamos a 5 columnas; en teléfono vertical 3 columnas más grandes
-  const columns = effectiveWidth >= 700 ? 5 : effectiveWidth >= 500 ? 4 : 3;
-  const gridHorizontalPadding = isWide ? CONTENT_PADDING : Spacing.three;
-  const cellScale = isWide ? 0.9 : 1;
-  const cellHorizontalPadding = isWide ? Spacing.three : Spacing.one + 2;
-  const availableGridWidth = Math.max(0, effectiveWidth - gridHorizontalPadding * 2);
-  const cellWidth = Math.floor((availableGridWidth / columns) * cellScale);
-  const gridHorizontalMargin = Math.max(gridHorizontalPadding, Math.floor((effectiveWidth - cellWidth * columns) / 2));
+  const { columns, cellWidth, cellHorizontalPadding, gridHorizontalMargin } = getLibraryGridLayout(effectiveWidth);
 
   const compactHeader = effectiveWidth < 520;
   const heroMinHeight = isWide
-    ? Math.round(Math.min(240, Math.max(180, effectiveWidth * 0.22)) * 1.1)
-    : 210;
+    ? Math.round(Math.min(170, Math.max(142, effectiveWidth * 0.16)))
+    : 180;
 
   const [books, setBooks] = useState<Book[]>([]);
   const [loading, setLoading] = useState(true);
@@ -137,17 +129,9 @@ export default function LibraryScreen() {
   const handleImport = async () => {
     setErrorMessage(null); setImporting(true);
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: 'application/pdf', copyToCacheDirectory: false, multiple: false,
-      });
-      if (result.canceled) return;
-      const picked = result.assets[0];
-      if (!picked) { setErrorMessage('No se recibió un archivo del selector. Inténtalo de nuevo.'); return; }
-      if (picked.mimeType && !['application/pdf', 'application/octet-stream'].includes(picked.mimeType)) {
-        setErrorMessage('Selecciona un archivo con formato PDF.'); return;
-      }
-      const imported = await importPdf(picked.uri, picked.name, picked.size);
-      setNotice(imported.duplicate ? `"${picked.name}" ya está en tu biblioteca; no se creó otra copia.` : null);
+      const imported = await pickPdf();
+      if (!imported) return;
+      setNotice(imported.duplicate ? `"${imported.fileName}" ya est? en tu biblioteca; no se cre? otra copia.` : null);
       await loadBooks();
     } catch (error) { setErrorMessage(friendlyError(error)); }
     finally { setImporting(false); }
@@ -203,7 +187,7 @@ export default function LibraryScreen() {
           <BookCover book={item} favorite={item.isFavorite} />
 
           {/* Title – max 2 lines */}
-          <ThemedText numberOfLines={2} ellipsizeMode="tail" style={styles.bookTitle}>{item.title}</ThemedText>
+          <ThemedText numberOfLines={2} ellipsizeMode="tail" style={styles.bookTitle}>{item.title.replace(/\.pdf$/i, '')}</ThemedText>
 
           {/* Author slot */}
           {item.author ? (

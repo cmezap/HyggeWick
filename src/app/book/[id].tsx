@@ -1,6 +1,6 @@
 import { Stack, useFocusEffect, useLocalSearchParams, usePathname, useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { Image } from 'expo-image';
 import Animated, { FadeInDown, FadeInUp, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -10,7 +10,7 @@ import { BookCover } from '@/components/book-cover';
 import { ThemedView } from '@/components/themed-view';
 import { ReadingNoteEditor } from '@/components/reading-note-editor';
 import { Button, IconButton } from '@/components/ui';
-import { useTheme } from '@/hooks/use-theme';
+import { SurfaceScheme, useTheme } from '@/hooks/use-theme';
 import { formatReadingTime, getBookById, setBookFavorite, type Book } from '@/features/library/book-repository';
 import { deleteFavoriteQuote, getFavoriteQuotes, type FavoriteQuote } from '@/features/library/quote-repository';
 import { deleteReadingBookmark, getReadingBookmarks, type ReadingBookmark } from '@/features/library/bookmark-repository';
@@ -18,7 +18,7 @@ import { deleteReadingNote, getReadingNotes, updateReadingNote, type ReadingNote
 import { deleteReadingHighlight, getReadingHighlights, HIGHLIGHT_COLORS, updateReadingHighlightColor, type ReadingHighlight } from '@/features/library/highlight-repository';
 import { openBook as openLibraryBook } from '@/features/library/open-book';
 import { getBookReadingActivity, type BookReadingDay } from '@/features/profile/profile-repository';
-import { Borders, Layout, Radii, Spacing, Typography } from '@/theme';
+import { Borders, Colors, Layout, Radii, Spacing, Typography } from '@/theme';
 
 type DetailSection = 'resumen' | 'actividad' | 'recuerdos' | 'diario';
 type MemoryKind = 'Frase' | 'Highlight' | 'Nota' | 'Marcador';
@@ -115,10 +115,16 @@ export default function BookDetailScreen() {
     return () => { active = false; };
   }, [id]));
 
-  const goBack = () => {
-    if (router.canGoBack()) router.back();
-    else router.replace('/library');
-  };
+  const goBack = useCallback(() => router.navigate('/library'), [router]);
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'android') return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      goBack();
+      return true;
+    });
+    return () => back.remove();
+  }, [goBack]));
 
   const readBook = () => {
     if (!book) return;
@@ -231,6 +237,11 @@ export default function BookDetailScreen() {
     catch { setBook({ ...book, isFavorite: !next }); setError('No se pudo actualizar el favorito.'); }
   };
 
+  const hasActivity = readingDays.length > 0;
+  const hasMemories = quotes.length + highlights.length + notes.length + bookmarks.length > 0;
+  const paper = Colors.light;
+  const visibleSections = (['resumen', 'actividad', 'diario', 'recuerdos'] as const)
+    .filter((section) => section === 'resumen' || section === 'recuerdos' || hasActivity);
   const chartDays = readingDays.slice(0, width < 420 ? 7 : 14);
 
   return <ThemedView style={styles.screen}>
@@ -245,9 +256,9 @@ export default function BookDetailScreen() {
       {([
         ['resumen', 'Resumen', 'book.closed'],
         ['actividad', 'Actividad', 'chart.bar'],
-        ['recuerdos', 'Recuerdos', 'quote.opening'],
-        ['diario', 'Diario', 'calendar']
-      ] as const).map(([section, label, symbol]) => <Pressable key={section} accessibilityRole="button" accessibilityState={{ selected: activeSection === section }}
+        ['diario', 'Diario', 'calendar'],
+        ['recuerdos', 'Recuerdos', 'quote.opening']
+      ] as const).filter(([section]) => visibleSections.includes(section)).map(([section, label, symbol]) => <Pressable key={section} accessibilityRole="button" accessibilityState={{ selected: activeSection === section }}
         onPress={() => scrollToSection(section)} style={[styles.contextNavItem, activeSection === section && { borderBottomColor: theme.accent, borderBottomWidth: 2 }]}>
         <SymbolView name={{ ios: symbol, android: section === 'resumen' ? 'menu_book' : section === 'actividad' ? 'bar_chart' : section === 'recuerdos' ? 'format_quote' : 'calendar_month', web: section === 'resumen' ? 'menu_book' : section === 'actividad' ? 'bar_chart' : section === 'recuerdos' ? 'format_quote' : 'calendar_month' }} size={15} tintColor={activeSection === section ? theme.accent : theme.textMuted} />
         <ThemedText type="small" style={{ color: activeSection === section ? theme.text : theme.textMuted }}>{label}</ThemedText>
@@ -258,9 +269,8 @@ export default function BookDetailScreen() {
         // Keep the section tab in sync with the last section whose top has passed
         // the reading viewport's anchor line.
         const y = event.nativeEvent.contentOffset.y + 100;
-        const ordered: DetailSection[] = ['resumen', 'actividad', 'recuerdos', 'diario'];
         let current: DetailSection = 'resumen';
-        for (const section of ordered) if (sectionOffsets.current[section] != null && sectionOffsets.current[section]! <= y) current = section;
+        for (const section of visibleSections) if (sectionOffsets.current[section] != null && sectionOffsets.current[section]! <= y) current = section;
         if (current !== activeSection) setActiveSection(current);
       }} scrollEventThrottle={120}>
       <View style={[styles.content, landscape && styles.landscapeContent]}>
@@ -286,7 +296,7 @@ export default function BookDetailScreen() {
           <ThemedText themeColor="textSecondary" style={styles.description}>{book.description}</ThemedText>
         </View> : null}
 
-        <View style={[styles.progressSection, { borderTopColor: theme.divider, borderBottomColor: theme.divider }]}>
+        {book.readingState !== 'pending' ? <View style={[styles.progressSection, { borderTopColor: theme.divider, borderBottomColor: theme.divider }]}>
           <ThemedText type="subtitle">Tu recorrido</ThemedText>
           <View style={styles.statsRow}>
             <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250)} style={styles.stat}><ThemedText style={styles.statValue}>{Math.round(book.readingProgress * 100)}%</ThemedText><ThemedText type="small" themeColor="textMuted">completado</ThemedText></Animated.View>
@@ -295,9 +305,9 @@ export default function BookDetailScreen() {
             <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250).delay(105)} style={styles.stat}><ThemedText style={styles.statValueSmall}>{book.lastOpenedAt ? new Date(book.lastOpenedAt).toLocaleDateString('es-CO') : '—'}</ThemedText><ThemedText type="small" themeColor="textMuted">última sesión</ThemedText></Animated.View>
           </View>
           <View style={[styles.progressTrack, { backgroundColor: theme.progressTrack }]}><Animated.View style={[styles.progressFill, animatedProgressStyle, { backgroundColor: theme.progress }]} /></View>
-        </View>
+        </View> : null}
 
-        <View onLayout={recordSectionOffset('actividad')} style={styles.section}>
+        {hasActivity ? <View onLayout={recordSectionOffset('actividad')} style={styles.section}>
           <View style={styles.activityHeading}>
             <View style={styles.sectionHeading}><ThemedText type="subtitle">Ritmo de lectura</ThemedText><ThemedText type="small" themeColor="textMuted">páginas con primera visita · día</ThemedText></View>
             <Image source={require('../../../assets/images/Hyggewick_icon.png')} contentFit="contain" accessibilityLabel="HyggeWick leyendo" style={styles.mascot} />
@@ -324,9 +334,9 @@ export default function BookDetailScreen() {
             return selected ? <ThemedText type="small" themeColor="textSecondary" style={styles.chartDetail}>{new Date(`${selected.date}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' })} · {selected.pages.length} {selected.pages.length === 1 ? 'página registrada' : 'páginas registradas'} (págs. {selected.pages.slice(0, 8).join(', ')}{selected.pages.length > 8 ? '…' : ''})</ThemedText> : null;
           })() : null}
           {readingDays.length >= 2 ? <ThemedText type="small" themeColor="textMuted">Cada página se cuenta una vez, en el primer día que se registró.</ThemedText> : null}
-        </View>
+        </View> : null}
 
-        <View onLayout={recordSectionOffset('diario')} style={styles.section}>
+        {hasActivity ? <View onLayout={recordSectionOffset('diario')} style={styles.section}>
           <ThemedText type="subtitle">Diario de lectura</ThemedText>
           {readingDays.length ? <View style={[styles.timeline, { borderLeftColor: theme.divider }]}>
             {readingDays.slice(0, 8).map((day, index) => <Animated.View key={day.date} entering={reduceMotion ? undefined : FadeInUp.duration(260).delay(Math.min(index * 30, 150))} style={styles.timelineEntry}>
@@ -336,55 +346,57 @@ export default function BookDetailScreen() {
           </View>
           : <ThemedText type="small" themeColor="textMuted" style={styles.quietNote}>Tu recorrido aparecerá aquí cuando haya páginas visitadas guardadas. Todavía no hay suficientes registros.</ThemedText>}
           {readingDays.length ? <ThemedText type="small" themeColor="textMuted">El historial actual guarda la primera visita de cada página; no incluye sesiones ni duración diaria.</ThemedText> : null}
-        </View>
+        </View> : null}
 
-        <View onLayout={recordSectionOffset('recuerdos')} style={[styles.section, { borderTopColor: theme.divider, borderTopWidth: Borders.subtle, paddingTop: Spacing.four }]}>
-          <View style={styles.sectionHeading}><ThemedText type="subtitle">Lo que esta historia ha dejado en ti</ThemedText></View>
-          <View style={styles.memoryCounts}>
-            {([
-              ['Frase', 'Frases', quotes.length, 'quote.opening', 'format_quote', '#D8B96E'],
-              ['Highlight', 'Highlights', highlights.length, 'highlighter', 'ink_highlighter', '#91AA91'],
-              ['Nota', 'Notas', notes.length, 'pencil', 'edit_note', '#C4AAEE'],
-              ['Marcador', 'Marcadores', bookmarks.length, 'bookmark', 'bookmark', '#9B6FE0'],
-            ] as const).map(([kind, label, count, iosSymbol, nativeSymbol, color], index) => <View key={kind} style={styles.memoryCountCell}>
-              {index > 0 ? <View style={[styles.memoryCountDivider, { backgroundColor: theme.divider }]} /> : null}
-              <Pressable accessibilityRole="button" accessibilityLabel={`${count} ${label.toLowerCase()}`} accessibilityState={{ selected: memoryFilter === kind }}
-                onPress={() => { setShowFullCollection(true); setMemoryFilter(memoryFilter === kind ? null : kind); }} style={styles.memoryCountButton}>
-                <SymbolView name={{ ios: iosSymbol, android: nativeSymbol, web: nativeSymbol }} size={16} tintColor={color} />
-                <ThemedText style={[styles.memoryCountValue, { color: theme.text }]}>{count}</ThemedText>
-                <ThemedText type="small" style={{ color: theme.textMuted }}>{label}</ThemedText>
-              </Pressable>
-            </View>)}
-          </View>
-          {quotesLoading || highlightsLoading || notesLoading || bookmarksLoading ? <View style={styles.quotesLoading}><ActivityIndicator color={theme.accent} /></View> : null}
-          {!quotesLoading && !highlightsLoading && !notesLoading && !bookmarksLoading && !quotes.length && !highlights.length && !notes.length && !bookmarks.length ? <ThemedText type="small" themeColor="textMuted" style={styles.quietNote}>Tus fragmentos, ideas y páginas guardadas se reunirán aquí mientras lees.</ThemedText> : null}
-          {(() => {
-            const latest: Array<{ kind: MemoryKind; date: string; text: string; page: number | null; run: () => void; remove: () => void; change?: () => void }> = [
-              ...quotes.map((item) => ({ kind: 'Frase' as const, date: item.createdAt, text: item.text, page: item.page, run: () => openQuotePage(item), remove: () => removeQuote(item) })),
-              ...highlights.map((item) => ({ kind: 'Highlight' as const, date: item.createdAt, text: item.text, page: item.page, run: () => openHighlight(item), remove: () => removeHighlight(item), change: () => changeHighlightColor(item) })),
-              ...notes.map((item) => ({ kind: 'Nota' as const, date: item.updatedAt, text: item.content, page: item.page, run: () => { setEditingNote(item); setNoteEditorVisible(true); }, remove: () => removeNote(item) })),
-              ...bookmarks.map((item) => ({ kind: 'Marcador' as const, date: item.createdAt, text: item.name, page: item.page, run: () => openBookmarkPage(item), remove: () => removeBookmark(item) })),
-            ].sort((a, b) => b.date.localeCompare(a.date));
-            const filtered = memoryFilter ? latest.filter((item) => item.kind === memoryFilter) : latest;
-            const visible = showFullCollection ? filtered : filtered.slice(0, 1);
-            return <>
-              {visible.map((item, index) => <View key={`${item.kind}-${item.date}-${index}`} style={[styles.memoryEntry, { borderTopColor: theme.divider }]}>
-                <Pressable accessibilityRole="button" onPress={item.run} style={styles.memoryText}>
-                  <ThemedText type="small" themeColor="accentSoft">{item.kind}{item.page ? ` · Página ${item.page}` : ''}</ThemedText>
-                  <ThemedText style={styles.memoryPreview} numberOfLines={showFullCollection ? 4 : 3}>{item.text}</ThemedText>
+        <SurfaceScheme.Provider value="light">
+          <View onLayout={recordSectionOffset('recuerdos')} style={[styles.section, { backgroundColor: paper.background }, styles.memories]}>
+            <View style={styles.sectionHeading}><ThemedText type="subtitle">Recuerdos</ThemedText></View>
+            {hasMemories ? <View style={styles.memoryCounts}>
+              {([
+                ['Frase', 'Frases', quotes.length, 'quote.opening', 'format_quote', paper.accent],
+                ['Highlight', 'Highlights', highlights.length, 'highlighter', 'ink_highlighter', paper.success],
+                ['Nota', 'Notas', notes.length, 'pencil', 'edit_note', paper.accentLavender],
+                ['Marcador', 'Marcadores', bookmarks.length, 'bookmark', 'bookmark', paper.accentLavender],
+              ] as const).map(([kind, label, count, iosSymbol, nativeSymbol, color], index) => <View key={kind} style={styles.memoryCountCell}>
+                {index > 0 ? <View style={[styles.memoryCountDivider, { backgroundColor: paper.divider }]} /> : null}
+                <Pressable accessibilityRole="button" accessibilityLabel={`${count} ${label.toLowerCase()}`} accessibilityState={{ selected: memoryFilter === kind }}
+                  onPress={() => { setShowFullCollection(true); setMemoryFilter(memoryFilter === kind ? null : kind); }} style={styles.memoryCountButton}>
+                  <SymbolView name={{ ios: iosSymbol, android: nativeSymbol, web: nativeSymbol }} size={16} tintColor={color} />
+                  <ThemedText style={[styles.memoryCountValue, { color: paper.text }]}>{count}</ThemedText>
+                  <ThemedText type="small" style={{ color: paper.textMuted }}>{label}</ThemedText>
                 </Pressable>
-                {showFullCollection && item.change ? <IconButton accessibilityLabel="Cambiar color del highlight" variant="subtle" onPress={item.change} icon={<SymbolView name={{ ios: 'highlighter', android: 'ink_highlighter', web: 'ink_highlighter' }} size={18} tintColor={theme.accentSoft} />} /> : null}
-                {showFullCollection ? <IconButton accessibilityLabel={`Eliminar ${item.kind.toLowerCase()}`} variant="subtle" onPress={item.remove} icon={<SymbolView name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }} size={18} tintColor={theme.textMuted} />} /> : null}
               </View>)}
-              {filtered.length === 0 && memoryFilter ? <ThemedText type="small" themeColor="textMuted" style={styles.quietNote}>Todavía no hay recuerdos de esta categoría.</ThemedText> : null}
-              {latest.length ? <View style={styles.collectionActions}>
-                <Pressable accessibilityRole="button" onPress={() => { setMemoryFilter(null); setShowFullCollection((value) => !value); }} style={styles.collectionAction}><ThemedText type="smallBold" themeColor="accentSoft">{showFullCollection ? 'Mostrar último recuerdo' : `Ver colección completa · ${latest.length}`}</ThemedText></Pressable>
-                {memoryFilter ? <Pressable accessibilityRole="button" onPress={() => setMemoryFilter(null)} style={styles.collectionAction}><ThemedText type="small" themeColor="textMuted">Ver todas las categorías</ThemedText></Pressable> : null}
-              </View> : null}
-            </>;
-          })()}
-          {[quotesError, highlightsError, notesError, bookmarksError].filter(Boolean).map((message, index) => <ThemedText key={index} type="small" themeColor="error" accessibilityRole="alert">{message}</ThemedText>)}
-        </View>
+            </View> : null}
+            {quotesLoading || highlightsLoading || notesLoading || bookmarksLoading ? <View style={styles.quotesLoading}><ActivityIndicator color={paper.accent} /></View> : null}
+            {!quotesLoading && !highlightsLoading && !notesLoading && !bookmarksLoading && !quotes.length && !highlights.length && !notes.length && !bookmarks.length ? <ThemedText type="small" themeColor="textMuted" style={styles.quietNote}>Tus fragmentos, ideas y páginas guardadas se reunirán aquí mientras lees.</ThemedText> : null}
+            {(() => {
+              const latest: Array<{ kind: MemoryKind; date: string; text: string; page: number | null; run: () => void; remove: () => void; change?: () => void }> = [
+                ...quotes.map((item) => ({ kind: 'Frase' as const, date: item.createdAt, text: item.text, page: item.page, run: () => openQuotePage(item), remove: () => removeQuote(item) })),
+                ...highlights.map((item) => ({ kind: 'Highlight' as const, date: item.createdAt, text: item.text, page: item.page, run: () => openHighlight(item), remove: () => removeHighlight(item), change: () => changeHighlightColor(item) })),
+                ...notes.map((item) => ({ kind: 'Nota' as const, date: item.updatedAt, text: item.content, page: item.page, run: () => { setEditingNote(item); setNoteEditorVisible(true); }, remove: () => removeNote(item) })),
+                ...bookmarks.map((item) => ({ kind: 'Marcador' as const, date: item.createdAt, text: item.name, page: item.page, run: () => openBookmarkPage(item), remove: () => removeBookmark(item) })),
+              ].sort((a, b) => b.date.localeCompare(a.date));
+              const filtered = memoryFilter ? latest.filter((item) => item.kind === memoryFilter) : latest;
+              const visible = showFullCollection ? filtered : filtered.slice(0, 1);
+              return <>
+                {visible.map((item, index) => <View key={`${item.kind}-${item.date}-${index}`} style={[styles.memoryEntry, { borderTopColor: paper.divider }]}>
+                  <Pressable accessibilityRole="button" onPress={item.run} style={styles.memoryText}>
+                    <ThemedText type="small" themeColor="accentSoft">{item.kind}{item.page ? ` · Página ${item.page}` : ''}</ThemedText>
+                    <ThemedText style={styles.memoryPreview} numberOfLines={showFullCollection ? 4 : 3}>{item.text}</ThemedText>
+                  </Pressable>
+                  {showFullCollection && item.change ? <IconButton accessibilityLabel="Cambiar color del highlight" variant="subtle" onPress={item.change} icon={<SymbolView name={{ ios: 'highlighter', android: 'ink_highlighter', web: 'ink_highlighter' }} size={18} tintColor={paper.accentSoft} />} /> : null}
+                  {showFullCollection ? <IconButton accessibilityLabel={`Eliminar ${item.kind.toLowerCase()}`} variant="subtle" onPress={item.remove} icon={<SymbolView name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }} size={18} tintColor={paper.textMuted} />} /> : null}
+                </View>)}
+                {filtered.length === 0 && memoryFilter ? <ThemedText type="small" themeColor="textMuted" style={styles.quietNote}>Todavía no hay recuerdos de esta categoría.</ThemedText> : null}
+                {latest.length ? <View style={styles.collectionActions}>
+                  <Pressable accessibilityRole="button" onPress={() => { setMemoryFilter(null); setShowFullCollection((value) => !value); }} style={styles.collectionAction}><ThemedText type="smallBold" themeColor="accentSoft">{showFullCollection ? 'Mostrar último recuerdo' : `Ver colección completa · ${latest.length}`}</ThemedText></Pressable>
+                  {memoryFilter ? <Pressable accessibilityRole="button" onPress={() => setMemoryFilter(null)} style={styles.collectionAction}><ThemedText type="small" themeColor="textMuted">Ver todas las categorías</ThemedText></Pressable> : null}
+                </View> : null}
+              </>;
+            })()}
+            {[quotesError, highlightsError, notesError, bookmarksError].filter(Boolean).map((message, index) => <ThemedText key={index} type="small" themeColor="error" accessibilityRole="alert">{message}</ThemedText>)}
+          </View>
+        </SurfaceScheme.Provider>
       </View>
     </ScrollView> : <View style={styles.errorState}>
       <ThemedText type="subtitle">No encontramos este libro</ThemedText>
@@ -417,6 +429,7 @@ const styles = StyleSheet.create({
   title: { fontFamily: Typography.literary.fontFamily, fontSize: 29, lineHeight: 34, marginTop: 1 },
   author: { fontSize: 17, lineHeight: 22 }, eyebrow: { letterSpacing: 1.5, fontSize: 10 },
   primaryActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two, marginTop: Spacing.two },
+  memories: { padding: Spacing.four, borderRadius: Radii.large },
   section: { gap: Spacing.two }, descriptionSection: { maxWidth: 760 }, description: { lineHeight: 25 },
   sectionHeading: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: Spacing.two },
   activityHeading: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },

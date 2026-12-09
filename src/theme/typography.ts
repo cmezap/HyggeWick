@@ -1,6 +1,9 @@
 import { Platform } from 'react-native';
+import { createContext } from 'react';
 
-/** System font stacks avoid bundled font assets and remain legible on Android. */
+export const EditorialFontsReady = createContext(false);
+
+/** System font stacks are the fallback while local fonts load. */
 export const Fonts = Platform.select({
   ios: {
     sans: 'system-ui',

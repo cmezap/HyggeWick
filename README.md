@@ -8,11 +8,11 @@ La aplicación ya cuenta con los flujos principales de biblioteca, lectura y seg
 
 ### Funciones implementadas
 
-- Inicio con acceso a lecturas recientes y biblioteca.
+- Inicio adaptable con lectura activa, estante de libros recientes, actividad de los últimos siete días, racha máxima, recuerdo de lectura y sugerencia de un libro pendiente.
 - Importación de PDF, búsqueda, filtros, orden, favoritos y eliminación con opción breve para deshacer.
 - Ficha del libro con edición de metadatos y portada.
 - Lector PDF nativo Android con progreso y restauración de página, controles de navegación, marcadores y copia de texto.
-- Selección de texto PDFium y highlights persistentes con cuatro colores; acceso a frases y notas de lectura desde la selección.
+- Selección continua por línea con tiradores en Android y resaltados persistentes con cuatro colores. Los márgenes se aplican al contenedor del visor para mantener alineados los toques y los resaltados.
 - Frases favoritas, notas y marcadores asociados al libro.
 - Actividad de lectura, estadísticas, perfil editable, avatar, racha y calendario semanal.
 - Persistencia offline-first mediante SQLite y almacenamiento privado local.
@@ -22,9 +22,9 @@ La aplicación ya cuenta con los flujos principales de biblioteca, lectura y seg
 
 - El contenido compatible es PDF; EPUB no está implementado.
 - El lector PDF y la selección nativa requieren Android y un Development Build; la ruta web informa que el lector está disponible en Android.
-- La selección comienza con pulsación larga y se amplía tocando otra palabra de la misma página. No hay controles de arrastre; los PDFs escaneados sin capa de texto no tienen OCR.
-- No se ha documentado una validación física completa de gestos, zoom, rotación, alineación de highlights ni ciclo de vida del lector. Consulta la lista QA al final de Build 5.0.
-- La app no sincroniza datos entre dispositivos ni guarda duración de sesiones.
+- La selección comienza con pulsación larga. El rango se puede ajustar dentro de la misma página arrastrando cualquiera de sus dos tiradores o tocando otra palabra. Los PDF escaneados sin capa de texto no tienen OCR.
+- Los tiradores requieren un APK que incluya la actualización nativa. Queda pendiente validar en dispositivo el arrastre, el zoom, la rotación y la alineación de los resaltados.
+- La biblioteca y el progreso se guardan en el dispositivo. La app registra tiempo acumulado por libro.
 
 ## Tecnologías
 

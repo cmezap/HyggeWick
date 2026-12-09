@@ -16,6 +16,20 @@ export const Layout = {
   standardTouchTarget: 48,
 } as const;
 
+export const LibraryContentPadding = 27;
+
+export function getLibraryGridLayout(width: number) {
+  const wide = width >= 600;
+  const columns = width >= 700 ? 5 : width >= 500 ? 4 : 3;
+  const gridPadding = wide ? LibraryContentPadding : Spacing.three;
+  const cellHorizontalPadding = wide ? Spacing.three : Spacing.one + 2;
+  const availableWidth = Math.max(0, width - gridPadding * 2);
+  const cellWidth = Math.floor((availableWidth / columns) * (wide ? 0.9 : 1));
+  const gridHorizontalMargin = Math.max(gridPadding, Math.floor((width - cellWidth * columns) / 2));
+
+  return { columns, cellWidth, cellHorizontalPadding, gridHorizontalMargin };
+}
+
 /** Kept for compatibility with existing starter screens. */
 export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
 export const MaxContentWidth = Layout.contentMaxWidth;

@@ -7,6 +7,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
 import android.net.Uri
+import android.view.MotionEvent
 import android.view.View
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
@@ -78,7 +79,12 @@ class KJExpoPdfView(context: Context, appContext: AppContext) : ExpoView(context
     )
   }
 
-  internal val pdfView = PDFView(context, null).apply {
+  internal val pdfView: PDFView = object : PDFView(context, null) {
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+      if (selectionController.onHandleTouch(event)) return true
+      return super.dispatchTouchEvent(event)
+    }
+  }.apply {
     layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
   }
 

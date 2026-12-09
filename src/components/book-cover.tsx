@@ -5,9 +5,10 @@ import { StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyl
 import { SymbolView } from 'expo-symbols';
 
 import { ThemedText } from '@/components/themed-text';
-import { useTheme } from '@/hooks/use-theme';
+import { useColorScheme } from '@/hooks/use-color-scheme';
 import type { Book } from '@/features/library/book-repository';
 import { Borders, Radii, Spacing } from '@/theme';
+import { EditorialFontsReady } from '@/theme/typography';
 
 type CoverBook = Pick<Book, 'id' | 'title' | 'author' | 'genre' | 'series' | 'volumeNumber' | 'coverPath'> & {
   hideCoverDetails?: boolean;
@@ -65,8 +66,21 @@ function paletteFor(book: CoverBook): Palette {
   return PALETTES[stableHash(book.id) % PALETTES.length]!;
 }
 
-export function BookCover({ book, style, favorite = false }: { book: CoverBook; style?: StyleProp<ViewStyle>; favorite?: boolean }) {
-  const theme = useTheme();
+type BookCoverProps = { book: CoverBook; style?: StyleProp<ViewStyle>; favorite?: boolean };
+
+export function BookCover(props: BookCoverProps) {
+  return (
+    <EditorialFontsReady.Provider value={false}>
+      <CoverArtwork {...props} />
+    </EditorialFontsReady.Provider>
+  );
+}
+
+function CoverArtwork({ book, style, favorite = false }: BookCoverProps) {
+  const dark = useColorScheme() === 'dark';
+  const coverChrome = dark
+    ? { border: '#281C46', background: '#01010B', accent: '#D8B96E' }
+    : { border: '#D6D0DC', background: '#F4F1F5', accent: '#755B27' };
   const palette = useMemo(() => paletteFor(book), [book.id, book.genre]);
   const defaultCover = useMemo(() => defaultCoverFor(book), [book.id]);
 
@@ -99,7 +113,7 @@ export function BookCover({ book, style, favorite = false }: { book: CoverBook; 
   const showImageOverlay = (showCustomImage || showDefaultImage) && !isCustomClean;
 
   return (
-    <View onLayout={measure} style={[styles.cover, { borderColor: theme.border, backgroundColor: palette.colors[0] }, style]}>
+    <View onLayout={measure} style={[styles.cover, { borderColor: coverChrome.border, backgroundColor: palette.colors[0] }, style]}>
 
       {/* ── Layer 1: custom user cover ── */}
       {showCustomImage ? (
@@ -226,8 +240,8 @@ export function BookCover({ book, style, favorite = false }: { book: CoverBook; 
 
       {/* ── Favorite badge ── */}
       {favorite ? (
-        <View style={[styles.favorite, { backgroundColor: theme.background }]}>
-          <SymbolView name={{ ios: 'heart.fill', android: 'favorite', web: 'favorite' }} size={13} tintColor={theme.accent} />
+        <View style={[styles.favorite, { backgroundColor: coverChrome.background }]}>
+          <SymbolView name={{ ios: 'heart.fill', android: 'favorite', web: 'favorite' }} size={13} tintColor={coverChrome.accent} />
         </View>
       ) : null}
     </View>

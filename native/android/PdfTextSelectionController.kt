@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
@@ -44,14 +45,31 @@ internal class PdfTextSelectionController(
 ) {
   private data class NormalizedRect(val left: Float, val top: Float, val right: Float, val bottom: Float)
   private data class Highlight(val id: String, val page: Int, val color: Int, val rects: List<NormalizedRect>)
-  private data class PageTransform(val viewToPage: Matrix, val width: Float, val height: Float)
+  private data class PageTransform(val pageToView: Matrix, val viewToPage: Matrix, val width: Float, val height: Float)
   private data class Selection(
     val page: Int,
-    val anchor: Int,
     val baseStart: Int,
     val baseEnd: Int,
-    var start: Int,
-    var end: Int,
+    val start: Int,
+    val end: Int,
+    val text: String,
+    val rotation: Int,
+    val rects: List<NormalizedRect>,
+    val previewRects: List<NormalizedRect>,
+  )
+  private enum class Endpoint { START, END }
+  private data class Handle(val endpoint: Endpoint, val anchor: PointF, val center: PointF, val textPoint: PointF)
+  private data class HandleDrag(
+    val endpoint: Endpoint,
+    val pointerId: Int,
+    val downX: Float,
+    val downY: Float,
+    val offsetX: Float,
+    val offsetY: Float,
+    val page: PdfPage,
+    val textPage: PdfTextPage,
+    var lastUpdate: Long,
+    var moved: Boolean = false,
   )
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -59,11 +77,15 @@ internal class PdfTextSelectionController(
   private val highlights = mutableListOf<Highlight>()
   private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val selectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.argb(105, 143, 189, 235) }
+  private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(48, 114, 205) }
+  private val handleOutline = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+  private val density get() = context.resources.displayMetrics.density
   private var loadJob: Job? = null
   private var loadGeneration = 0
   private var document: PdfDocument? = null
   private var selection: Selection? = null
-  private var selectionPayload: Map<String, Any>? = null
+  private var handleDrag: HandleDrag? = null
+  private var handleGestureCaptured = false
   private var selectedHighlightId: String? = null
   private var clearToken: Int? = null
   private var highlightsJson = "[]"
@@ -73,7 +95,7 @@ internal class PdfTextSelectionController(
     val pageToView = Matrix(canvas.matrix)
     val viewToPage = Matrix()
     if (pageToView.invert(viewToPage)) {
-      visiblePages[pageIndex] = PageTransform(viewToPage, pageWidth, pageHeight)
+      visiblePages[pageIndex] = PageTransform(pageToView, viewToPage, pageWidth, pageHeight)
     }
     drawPage(canvas, pageWidth, pageHeight, pageIndex)
   }
@@ -158,6 +180,121 @@ internal class PdfTextSelectionController(
     }
   }
 
+  fun onHandleTouch(event: MotionEvent): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      handleGestureCaptured = false
+      finishHandleDrag()
+      val current = selection ?: return false
+      val doc = document ?: return false
+      val transform = visiblePages[current.page] ?: return false
+      val point = floatArrayOf(event.x, event.y)
+      transform.viewToPage.mapPoints(point)
+      val handle = selectionHandles(current, transform.width, transform.height)
+        .minByOrNull { distanceSquared(it.center, point[0], point[1]) } ?: return false
+      val hitRadius = 22f * density
+      if (distanceSquared(handle.center, point[0], point[1]) > hitRadius * hitRadius) return false
+      val textPoint = floatArrayOf(handle.textPoint.x, handle.textPoint.y)
+      transform.pageToView.mapPoints(textPoint)
+      val page = runCatching { doc.openPage(current.page) }.getOrNull() ?: return false
+      val textPage = runCatching { page.openTextPage() }.getOrNull()
+      if (textPage == null) {
+        runCatching { page.close() }
+        return false
+      }
+      handleDrag = HandleDrag(
+        handle.endpoint, event.getPointerId(0), event.x, event.y,
+        textPoint[0] - event.x, textPoint[1] - event.y, page, textPage, event.eventTime,
+      )
+      handleGestureCaptured = true
+      pdfView.parent?.requestDisallowInterceptTouchEvent(true)
+      return true
+    }
+
+    if (!handleGestureCaptured) return false
+    val drag = handleDrag
+    when (event.actionMasked) {
+      MotionEvent.ACTION_MOVE -> {
+        if (drag != null && event.eventTime - drag.lastUpdate >= 24) {
+          val pointer = event.findPointerIndex(drag.pointerId)
+          if (pointer >= 0) {
+            drag.lastUpdate = event.eventTime
+            moveHandle(drag, event.getX(pointer), event.getY(pointer))
+          }
+        }
+      }
+      MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+        val pointer = event.actionIndex
+        if (drag != null && event.getPointerId(pointer) == drag.pointerId) {
+          moveHandle(drag, event.getX(pointer), event.getY(pointer))
+          finishHandleDrag()
+        }
+      }
+      MotionEvent.ACTION_CANCEL -> finishHandleDrag()
+    }
+    if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+      handleGestureCaptured = false
+      pdfView.parent?.requestDisallowInterceptTouchEvent(false)
+    }
+    return true
+  }
+
+  private fun distanceSquared(point: PointF, x: Float, y: Float): Float {
+    val dx = point.x - x
+    val dy = point.y - y
+    return dx * dx + dy * dy
+  }
+
+  private fun finishHandleDrag() {
+    val drag = handleDrag ?: return
+    handleDrag = null
+    runCatching { drag.textPage.close() }
+    runCatching { drag.page.close() }
+    selection = selection?.let { it.copy(baseStart = it.start, baseEnd = it.end) }
+  }
+
+  private fun moveHandle(drag: HandleDrag, x: Float, y: Float) {
+    val current = selection ?: return
+    val transform = visiblePages[current.page] ?: return
+    if (!drag.moved && kotlin.math.abs(x - drag.downX) < density && kotlin.math.abs(y - drag.downY) < density) return
+    drag.moved = true
+    val point = floatArrayOf(x + drag.offsetX, y + drag.offsetY)
+    transform.viewToPage.mapPoints(point)
+    val next = runCatching {
+      val index = characterAt(drag.page, drag.textPage, transform, PointF(
+        point[0].coerceIn(0f, transform.width),
+        point[1].coerceIn(0f, transform.height),
+      ))
+      if (index < 0) return@runCatching null
+      val start = if (drag.endpoint == Endpoint.START) min(index, current.end - 1) else current.start
+      val end = if (drag.endpoint == Endpoint.END) max(index + 1, current.start + 1) else current.end
+      if (start == current.start && end == current.end) return@runCatching null
+      buildSelection(drag.page, drag.textPage, current.page, start, end, current.baseStart, current.baseEnd)
+    }.getOrNull() ?: return
+    showSelection(next, "changed")
+  }
+
+  private fun showSelection(next: Selection, phase: String) {
+    selection = next
+    pdfView.invalidate()
+    val transform = visiblePages[next.page]
+    val top = floatArrayOf(0f, next.rects.first().top * (transform?.height ?: 0f))
+    transform?.pageToView?.mapPoints(top)
+    onSelection(mapOf(
+      "pageIndex" to next.page,
+      "startIndex" to next.start,
+      "endIndex" to next.end,
+      "text" to next.text,
+      "pageRotation" to next.rotation,
+      "coordinateSpace" to "normalizedPageTopLeft",
+      "phase" to phase,
+      "menuAtBottom" to (top[1] < pdfView.height / 2f),
+      "rects" to next.rects.map { rect -> mapOf(
+        "left" to rect.left.toDouble(), "top" to rect.top.toDouble(),
+        "right" to rect.right.toDouble(), "bottom" to rect.bottom.toDouble(),
+      ) },
+    ))
+  }
+
   fun onLongPress(event: MotionEvent) {
     val document = document ?: return
     val hit = findTextHit(document, event.x, event.y)
@@ -169,16 +306,13 @@ internal class PdfTextSelectionController(
       val count = textPage.textPageCountChars()
       if (count <= 0 || hit.charIndex !in 0 until count) return@withTextPage null
       val bounds = wordBounds(textPage, hit.charIndex, count)
-      buildSelection(page, textPage, hit.page, hit.charIndex, bounds.first, bounds.last + 1)
+      buildSelection(page, textPage, hit.page, bounds.first, bounds.last + 1)
     }
     if (pageSelection == null) {
       onUnavailable(mapOf("reason" to "no_text_at_point", "pageIndex" to hit.page))
       return
     }
-    selection = pageSelection.first
-    selectionPayload = pageSelection.second
-    onSelection(pageSelection.second + mapOf("phase" to "started"))
-    pdfView.invalidate()
+    showSelection(pageSelection, "started")
   }
 
   fun onTap(event: MotionEvent): Boolean {
@@ -200,19 +334,15 @@ internal class PdfTextSelectionController(
         cancelSelection("outside_text")
         return false
       }
-      val nextPayload = withTextPage(document, hit.page) { page, textPage ->
+      val next = withTextPage(document, hit.page) { page, textPage ->
         val count = textPage.textPageCountChars()
         if (count <= 0 || hit.charIndex !in 0 until count) return@withTextPage null
         val endpoint = wordBounds(textPage, hit.charIndex, count)
         val start = if (endpoint.last < existingSelection.baseStart) endpoint.first else existingSelection.baseStart
-        val end = if (endpoint.first > existingSelection.baseEnd) endpoint.last + 1 else existingSelection.baseEnd
-        existingSelection.start = min(start, end - 1)
-        existingSelection.end = max(start, end)
-        buildSelection(page, textPage, hit.page, existingSelection.anchor, existingSelection.start, existingSelection.end)
+        val end = if (endpoint.first >= existingSelection.baseEnd) endpoint.last + 1 else existingSelection.baseEnd
+        buildSelection(page, textPage, hit.page, start, end, existingSelection.baseStart, existingSelection.baseEnd)
       } ?: return false
-      selectionPayload = nextPayload.second
-      onSelection(nextPayload.second + mapOf("phase" to "changed"))
-      pdfView.invalidate()
+      showSelection(next, "changed")
       return true
     }
 
@@ -238,14 +368,14 @@ internal class PdfTextSelectionController(
     onCancelled(mapOf("pageIndex" to 0, "reason" to "highlight_dismissed", "highlightId" to id))
   }
 
-  private data class TextHit(val page: Int, val charIndex: Int, val localPoint: android.graphics.PointF)
+  private data class TextHit(val page: Int, val charIndex: Int)
 
-  private fun pageLocalHit(x: Float, y: Float): Pair<Int, android.graphics.PointF>? {
+  private fun pageLocalHit(x: Float, y: Float): Pair<Int, PointF>? {
     for ((pageIndex, transform) in visiblePages.entries.sortedBy { it.key }) {
       val point = floatArrayOf(x, y)
       transform.viewToPage.mapPoints(point)
       if (point[0] >= 0f && point[1] >= 0f && point[0] <= transform.width && point[1] <= transform.height) {
-        return pageIndex to android.graphics.PointF(point[0], point[1])
+        return pageIndex to PointF(point[0], point[1])
       }
     }
     return null
@@ -255,23 +385,27 @@ internal class PdfTextSelectionController(
     document: PdfDocument,
     x: Float,
     y: Float,
-    knownHit: Pair<Int, android.graphics.PointF>? = null,
+    knownHit: Pair<Int, PointF>? = null,
   ): TextHit? {
     val pageHit = knownHit ?: pageLocalHit(x, y) ?: return null
     val transform = visiblePages[pageHit.first] ?: return null
     return withTextPage(document, pageHit.first) { page, textPage ->
-      val rotation = page.getPageRotation().coerceIn(0, 3)
-      val pagePoint = page.mapDeviceCoordsToPage(
-        0, 0, transform.width.toInt().coerceAtLeast(1), transform.height.toInt().coerceAtLeast(1), rotation,
-        pageHit.second.x.toInt(), pageHit.second.y.toInt(),
-      )
-      val pageWidthPoints = page.getPageWidthPoint().toFloat().coerceAtLeast(1f)
-      val pageHeightPoints = page.getPageHeightPoint().toFloat().coerceAtLeast(1f)
-      val toleranceX = max(1.5, 10.0 * context.resources.displayMetrics.density * pageWidthPoints / transform.width)
-      val toleranceY = max(1.5, 10.0 * context.resources.displayMetrics.density * pageHeightPoints / transform.height)
-      val charIndex = textPage.textPageGetCharIndexAtPos(pagePoint.x.toDouble(), pagePoint.y.toDouble(), toleranceX, toleranceY)
-      if (charIndex < 0) null else TextHit(pageHit.first, charIndex, pageHit.second)
+      val charIndex = characterAt(page, textPage, transform, pageHit.second)
+      if (charIndex < 0) null else TextHit(pageHit.first, charIndex)
     }
+  }
+
+  private fun characterAt(page: PdfPage, textPage: PdfTextPage, transform: PageTransform, point: PointF): Int {
+    val rotation = page.getPageRotation().coerceIn(0, 3)
+    val pagePoint = page.mapDeviceCoordsToPage(
+      0, 0, transform.width.toInt().coerceAtLeast(1), transform.height.toInt().coerceAtLeast(1), rotation,
+      point.x.toInt(), point.y.toInt(),
+    )
+    val pageWidthPoints = page.getPageWidthPoint().toFloat().coerceAtLeast(1f)
+    val pageHeightPoints = page.getPageHeightPoint().toFloat().coerceAtLeast(1f)
+    val toleranceX = max(1.5, 10.0 * density * pageWidthPoints / transform.width)
+    val toleranceY = max(1.5, 10.0 * density * pageHeightPoints / transform.height)
+    return textPage.textPageGetCharIndexAtPos(pagePoint.x.toDouble(), pagePoint.y.toDouble(), toleranceX, toleranceY)
   }
 
   private fun wordBounds(textPage: PdfTextPage, charIndex: Int, count: Int): IntRange {
@@ -291,10 +425,11 @@ internal class PdfTextSelectionController(
     page: PdfPage,
     textPage: PdfTextPage,
     pageIndex: Int,
-    anchor: Int,
     start: Int,
     endExclusive: Int,
-  ): Pair<Selection, Map<String, Any>>? {
+    baseStart: Int = start,
+    baseEnd: Int = endExclusive,
+  ): Selection? {
     val count = textPage.textPageCountChars()
     val safeStart = start.coerceIn(0, count)
     val safeEnd = endExclusive.coerceIn(safeStart, count)
@@ -319,21 +454,53 @@ internal class PdfTextSelectionController(
       rect.takeIf { it.right > it.left && it.bottom > it.top }
     }
     if (rects.isEmpty()) return null
-    val nextSelection = Selection(pageIndex, anchor, safeStart, safeEnd, safeStart, safeEnd)
-    val payload = mapOf(
-      "pageIndex" to pageIndex,
-      "startIndex" to safeStart,
-      "endIndex" to safeEnd,
-      "text" to selectedText,
-      "pageRotation" to rotation,
-      "coordinateSpace" to "normalizedPageTopLeft",
-      "rects" to rects.map { rect -> mapOf(
-        "left" to rect.left.toDouble(), "top" to rect.top.toDouble(),
-        "right" to rect.right.toDouble(), "bottom" to rect.bottom.toDouble(),
-      ) },
+    return Selection(
+      pageIndex, baseStart, baseEnd, safeStart, safeEnd, selectedText, rotation,
+      rects, mergePreviewRects(rects),
     )
-    selectionPaint.color = Color.argb(105, 143, 189, 235)
-    return nextSelection to payload
+  }
+
+  /** Same line and gap rules as the continuous saved highlight. Keep raw geometry for exact highlights. */
+  private fun mergePreviewRects(rects: List<NormalizedRect>): List<NormalizedRect> {
+    val lines = mutableListOf<MutableList<NormalizedRect>>()
+    for (rect in rects.sortedWith(compareBy({ it.top }, { it.left }))) {
+      val line = lines.firstOrNull { candidates ->
+        val anchor = candidates.first()
+        val overlap = min(anchor.bottom, rect.bottom) - max(anchor.top, rect.top)
+        overlap >= min(anchor.bottom - anchor.top, rect.bottom - rect.top) * 0.45f
+      }
+      if (line == null) lines.add(mutableListOf(rect)) else line.add(rect)
+    }
+    val merged = mutableListOf<NormalizedRect>()
+    for (line in lines) {
+      line.sortBy { it.left }
+      var current = line.first()
+      for (index in 1 until line.size) {
+        val next = line[index]
+        val gap = max((current.bottom - current.top) * 3.5f, 0.06f)
+        if (next.left <= current.right + gap) {
+          current = NormalizedRect(current.left, min(current.top, next.top), max(current.right, next.right), max(current.bottom, next.bottom))
+        } else {
+          merged.add(current)
+          current = next
+        }
+      }
+      merged.add(current)
+    }
+    return merged
+  }
+
+  private fun selectionHandles(selection: Selection, width: Float, height: Float): List<Handle> {
+    val radius = 8f * density
+    fun handle(endpoint: Endpoint, rect: NormalizedRect, edge: Float, direction: Float): Handle {
+      val anchor = PointF(edge * width, rect.bottom * height)
+      val center = PointF(anchor.x + direction * radius * 0.45f, anchor.y + radius)
+      val textX = (anchor.x - direction * density).coerceIn(rect.left * width, rect.right * width)
+      return Handle(endpoint, anchor, center, PointF(textX, (rect.top + rect.bottom) * height / 2))
+    }
+    val first = selection.rects.first()
+    val last = selection.rects.last()
+    return listOf(handle(Endpoint.START, first, first.left, -1f), handle(Endpoint.END, last, last.right, 1f))
   }
 
   private inline fun <T> withTextPage(document: PdfDocument, pageIndex: Int, block: (PdfPage, PdfTextPage) -> T): T? {
@@ -353,24 +520,24 @@ internal class PdfTextSelectionController(
       }
     }
     val current = selection
-    val payload = selectionPayload
-    if (current?.page != pageIndex || payload == null) return
-    @Suppress("UNCHECKED_CAST")
-    val rects = payload["rects"] as? List<Map<String, Double>> ?: return
-    rects.forEach { rect ->
-      canvas.drawRect(
-        rect.getValue("left").toFloat() * pageWidth, rect.getValue("top").toFloat() * pageHeight,
-        rect.getValue("right").toFloat() * pageWidth, rect.getValue("bottom").toFloat() * pageHeight,
-        selectionPaint,
-      )
+    if (current?.page != pageIndex) return
+    current.previewRects.forEach { rect ->
+      canvas.drawRect(rect.left * pageWidth, rect.top * pageHeight, rect.right * pageWidth, rect.bottom * pageHeight, selectionPaint)
+    }
+    val radius = 8f * density
+    handlePaint.strokeWidth = 2f * density
+    selectionHandles(current, pageWidth, pageHeight).forEach { handle ->
+      canvas.drawLine(handle.anchor.x, handle.anchor.y, handle.center.x, handle.center.y, handlePaint)
+      canvas.drawCircle(handle.center.x, handle.center.y, radius + density, handleOutline)
+      canvas.drawCircle(handle.center.x, handle.center.y, radius, handlePaint)
     }
   }
 
   private fun cancelSelection(reason: String) {
     val page = selection?.page
     if (page != null) {
+      finishHandleDrag()
       selection = null
-      selectionPayload = null
       onCancelled(mapOf("pageIndex" to page, "reason" to reason))
     }
     dismissSelectedHighlight()
@@ -387,8 +554,12 @@ internal class PdfTextSelectionController(
     loadGeneration++
     loadJob?.cancel()
     loadJob = null
+    finishHandleDrag()
     selection = null
-    selectionPayload = null
+    if (handleGestureCaptured) {
+      handleGestureCaptured = false
+      pdfView.parent?.requestDisallowInterceptTouchEvent(false)
+    }
     selectedHighlightId = null
     visiblePages.clear()
     document?.close()

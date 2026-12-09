@@ -89,6 +89,17 @@ export async function getReadingNotes(bookId: string): Promise<ReadingNote[]> {
   return rows.map(fromRow);
 }
 
+export async function getLatestAvailableReadingNote(): Promise<ReadingNote | null> {
+  const db = await database();
+  const row = await db.getFirstAsync<Record<string, unknown>>(`
+    SELECT note.* FROM reading_notes AS note
+    JOIN books AS book ON book.id = note.book_id
+    WHERE book.status = 'available'
+    ORDER BY note.updated_at DESC, note.id DESC LIMIT 1
+  `);
+  return row ? fromRow(row) : null;
+}
+
 export async function getReadingNotesAtPage(bookId: string, page: number): Promise<ReadingNote[]> {
   const db = await database();
   const rows = await db.getAllAsync<Record<string, unknown>>(
