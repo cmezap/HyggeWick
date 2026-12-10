@@ -155,6 +155,17 @@ export async function getReadingHighlights(bookId: string): Promise<ReadingHighl
   return rows.map(fromRow);
 }
 
+export async function getLatestAvailableHighlight(): Promise<ReadingHighlight | null> {
+  const db = await database();
+  const row = await db.getFirstAsync<Record<string, unknown>>(`
+    SELECT highlight.* FROM reading_highlights AS highlight
+    JOIN books AS book ON book.id = highlight.book_id
+    WHERE book.status = 'available'
+    ORDER BY highlight.created_at DESC, highlight.id DESC LIMIT 1
+  `);
+  return row ? fromRow(row) : null;
+}
+
 export async function getReadingHighlightsAtPage(bookId: string, page: number): Promise<ReadingHighlight[]> {
   if (!Number.isInteger(page) || page < 1) throw new Error('La página del highlight no es válida.');
   const db = await database();

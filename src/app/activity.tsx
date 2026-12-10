@@ -1,7 +1,8 @@
+import { useAppViewport } from '@/components/app-viewport';
 import { useFocusEffect, usePathname, useRouter, type Href } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { BookCover } from '@/components/book-cover';
@@ -21,7 +22,7 @@ export default function ActivityScreen() {
   const theme = useTheme();
   const router = useRouter();
   const pathname = usePathname();
-  const { width } = useWindowDimensions();
+  const { tabContentWidth: width } = useAppViewport();
   const wide = width >= Layout.tabletBreakpoint;
   const [books, setBooks] = useState<Book[]>([]);
   const [loading, setLoading] = useState(true);

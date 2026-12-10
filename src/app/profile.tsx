@@ -1,9 +1,10 @@
+import { useAppViewport } from '@/components/app-viewport';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useMemo, useState, type ComponentProps } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -19,8 +20,8 @@ const mascotArtwork = require('../../assets/images/hyggewick-home-hero.webp');
 export default function ProfileScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { width, height } = useWindowDimensions();
-  const wide = width >= Layout.tabletBreakpoint || (width > height && width >= 600);
+  const { width, landscape } = useAppViewport();
+  const wide = width >= Layout.tabletBreakpoint || (landscape && width >= 600);
   const [books, setBooks] = useState<Book[]>([]);
   const [profile, setProfile] = useState<ReaderProfile | null>(null);
   const [activity, setActivity] = useState<ReadingActivitySummary | null>(null);

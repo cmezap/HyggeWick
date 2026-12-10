@@ -1,8 +1,9 @@
+import { useAppViewport } from '@/components/app-viewport';
 import { type HighlightTappedEventPayload, type OnErrorEventPayload, type OnPageChangedEventPayload, type SelectionUnavailableEventPayload, type TextSelectionCancelledEventPayload } from '@kishannareshpal/expo-pdf';
 import { File } from 'expo-file-system';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, BackHandler, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { useReducedMotion } from 'react-native-reanimated';
 
@@ -14,7 +15,8 @@ import { ReaderPdfView, type PdfChapterItem, type ReaderLoadCompleteEvent, type 
 import { Button, IconButton } from '@/components/ui';
 import { useTheme } from '@/hooks/use-theme';
 import { addBookReadingTime, formatReadingTime, getBookById, updateLastOpenedAt, updateReadingProgress, type Book } from '@/features/library/book-repository';
-import { addFavoriteQuote, getFavoriteQuotes, type FavoriteQuote } from '@/features/library/quote-repository';
+import { combineReadingFragments } from '@/features/library/fragment-repository';
+import { getFavoriteQuotes, type FavoriteQuote } from '@/features/library/quote-repository';
 import { getReadingBookmarkAtPage, getReadingBookmarks, saveReadingBookmark, type ReadingBookmark } from '@/features/library/bookmark-repository';
 import { createReadingNote, getReadingNotes, type ReadingNote } from '@/features/library/reading-note-repository';
 import { deleteReadingHighlight, getReadingHighlights, HIGHLIGHT_COLORS, mergeContinuousHighlightRects, saveReadingHighlight, updateReadingHighlightColor, type ReadingHighlight } from '@/features/library/highlight-repository';
@@ -30,12 +32,11 @@ const readerInsets: Record<ReaderPaddingPreset, { minimum: number; widthRatio: n
 };
 
 type LoadState = 'loading' | 'ready' | 'missing' | 'error';
-type AnnotationTab = 'chapters' | 'bookmarks' | 'highlights' | 'notes';
+type AnnotationTab = 'chapters' | 'bookmarks' | 'fragments' | 'notes';
 export default function ReaderScreen() {
   const theme = useTheme();
   const reduceMotion = useReducedMotion();
-  const { width, height } = useWindowDimensions();
-  const landscape = width > height;
+  const { width, landscape } = useAppViewport();
   const { bookId, returnTo, openId, page: pageParam } = useLocalSearchParams<{ bookId?: string | string[]; returnTo?: string | string[]; openId?: string | string[]; page?: string | string[] }>();
   const id = Array.isArray(bookId) ? bookId[0] : bookId;
   const origin = Array.isArray(returnTo) ? returnTo[0] : returnTo;
@@ -64,10 +65,6 @@ export default function ReaderScreen() {
   const [pageInput, setPageInput] = useState('');
   const [requestedPage, setRequestedPage] = useState<number | undefined>(undefined);
   const [pageJumpAnimated, setPageJumpAnimated] = useState(true);
-  const [quoteModalVisible, setQuoteModalVisible] = useState(false);
-  const [quoteText, setQuoteText] = useState('');
-  const [quoteNote, setQuoteNote] = useState('');
-  const [savingQuote, setSavingQuote] = useState(false);
   const [bookmarkModalVisible, setBookmarkModalVisible] = useState(false);
   const [bookmarkName, setBookmarkName] = useState('');
   const [pageBookmark, setPageBookmark] = useState<ReadingBookmark | null>(null);
@@ -251,7 +248,7 @@ export default function ReaderScreen() {
       setLoadState('ready');
       void updateLastOpenedAt(result.id);
       void getReadingHighlights(result.id).then((items) => { if (active) setHighlights(items); }).catch(() => {
-        if (active) Alert.alert('Highlights no disponibles', 'No se pudieron cargar los fragmentos guardados de este libro.');
+        if (active) Alert.alert('Fragmentos no disponibles', 'No se pudieron cargar los fragmentos guardados de este libro.');
       }).finally(() => { if (active) setHighlightsLoading(false); });
     }).catch(() => {
       if (active) {
@@ -411,11 +408,10 @@ export default function ReaderScreen() {
     Keyboard.dismiss();
   };
 
-  const choosePersonalAction = (action: 'quote' | 'bookmark' | 'note') => {
+  const choosePersonalAction = (action: 'bookmark' | 'note') => {
     setActionsMenuVisible(false);
     setControlsVisible(true);
-    if (action === 'quote') setQuoteModalVisible(true);
-    else if (action === 'bookmark') void editPageBookmark();
+    if (action === 'bookmark') void editPageBookmark();
     else setNoteEditorVisible(true);
   };
 
@@ -502,28 +498,16 @@ export default function ReaderScreen() {
       setSelection(null);
       clearNativeSelection();
     } catch {
-      Alert.alert('No se pudo guardar', 'El highlight no se guardó. La selección sigue disponible para intentarlo de nuevo.');
+      Alert.alert('No se pudo guardar', 'El fragmento no se guardó. La selección sigue disponible para intentarlo de nuevo.');
     } finally {
       setSavingHighlight(false);
     }
   };
 
-  const prepareQuoteFromSelection = () => {
-    if (!selection) return;
-    setPage(selection.pageIndex + 1);
-    setQuoteText(selection.text);
-    setQuoteNote('');
-    setSelectionMenuVisible(false);
-    setControlsVisible(true);
-    setQuoteModalVisible(true);
-    setSelection(null);
-    clearNativeSelection();
-  };
-
   const prepareNoteFromSelection = () => {
     if (!selection) return;
     setPage(selection.pageIndex + 1);
-    setNoteInitialContent(`Cita seleccionada:\n“${selection.text}”\n\n`);
+    setNoteInitialContent(`Fragmento seleccionado:\n“${selection.text}”\n\n`);
     setSelectionMenuVisible(false);
     setControlsVisible(true);
     setNoteEditorVisible(true);
@@ -538,7 +522,7 @@ export default function ReaderScreen() {
 
   const removeSelectedHighlight = () => {
     if (!selectedHighlight) return;
-    Alert.alert('Eliminar highlight', '¿Quieres quitar este resaltado del libro?', [
+    Alert.alert('Eliminar fragmento', '¿Quieres quitar este fragmento del libro?', [
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Eliminar', style: 'destructive', onPress: () => {
         void deleteReadingHighlight(selectedHighlight.id, selectedHighlight.bookId).then(() => {
@@ -559,29 +543,8 @@ export default function ReaderScreen() {
     }).catch(() => Alert.alert('No se pudo cambiar el color', 'Inténtalo de nuevo.'));
   };
 
+  const fragments = combineReadingFragments(highlights, quotes);
   const highlightsJson = JSON.stringify(highlights.map(({ id, page: highlightPage, color, rects }) => ({ id, page: highlightPage, color, rects })));
-
-  const saveQuote = async () => {
-    const text = quoteText.trim();
-    if (!text) {
-      Alert.alert('Añade una frase', 'Escribe o pega el texto que quieres guardar.');
-      return;
-    }
-    if (!book) return;
-    setSavingQuote(true);
-    try {
-      const saved = await addFavoriteQuote({ bookId: book.id, text, page, note: quoteNote });
-      setQuotes((current) => [saved, ...current]);
-      setQuoteModalVisible(false);
-      setQuoteText('');
-      setQuoteNote('');
-      Alert.alert('Frase guardada', 'La encontrarás en la ficha de este libro.');
-    } catch {
-      Alert.alert('No se pudo guardar', 'Inténtalo de nuevo en un momento.');
-    } finally {
-      setSavingQuote(false);
-    }
-  };
 
   const editPageBookmark = async () => {
     if (!book || !page) return;
@@ -728,10 +691,6 @@ export default function ReaderScreen() {
               <SymbolView name={{ ios: 'bookmark', android: 'bookmark', web: 'bookmark' }} size={19} tintColor={theme.accent} />
               <ThemedText type="smallBold">Marcador de página</ThemedText>
             </Pressable>
-            <Pressable accessibilityRole="button" style={styles.actionMenuItem} onPress={() => choosePersonalAction('quote')}>
-              <SymbolView name={{ ios: 'quote.bubble', android: 'format_quote', web: 'format_quote' }} size={19} tintColor={theme.accentSoft} />
-              <ThemedText type="smallBold">Guardar frase</ThemedText>
-            </Pressable>
             <Pressable accessibilityRole="button" style={styles.actionMenuItem} onPress={() => choosePersonalAction('note')}>
               <SymbolView name={{ ios: 'square.and.pencil', android: 'edit_note', web: 'edit_note' }} size={19} tintColor={theme.accentSoft} />
               <ThemedText type="smallBold">Escribir nota</ThemedText>
@@ -753,7 +712,7 @@ export default function ReaderScreen() {
               {([
                 { key: 'chapters', label: 'Contenido', count: chapters.length },
                 { key: 'bookmarks', label: 'Marcadores', count: bookmarks.length },
-                { key: 'highlights', label: 'Highlights', count: highlights.length },
+                { key: 'fragments', label: 'Fragmentos', count: fragments.length },
                 { key: 'notes', label: 'Notas', count: notes.length },
               ] as const).map((tab) => {
                 const active = activeAnnotationTab === tab.key;
@@ -772,7 +731,7 @@ export default function ReaderScreen() {
               })}
             </ScrollView>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.annotationList}>
-              {activeAnnotationTab !== 'chapters' && (annotationListsLoading || (activeAnnotationTab === 'highlights' && highlightsLoading)) ? (
+              {activeAnnotationTab !== 'chapters' && (annotationListsLoading || (activeAnnotationTab === 'fragments' && highlightsLoading)) ? (
                 <View style={styles.annotationLoadingRow}>
                   <ActivityIndicator size="small" color={theme.accent} />
                   <ThemedText type="small" themeColor="textMuted">Cargando…</ThemedText>
@@ -829,7 +788,7 @@ export default function ReaderScreen() {
                       <ThemedText type="small" themeColor="textMuted">{new Date(item.createdAt).toLocaleDateString('es-CO')}</ThemedText>
                     </View>
                     <View style={[styles.annotationPageBadge, { backgroundColor: theme.surfaceElevated }]}>
-                      <ThemedText type="smallBold" themeColor="accentSoft">Pág. {item.page}</ThemedText>
+                      <ThemedText type="smallBold" themeColor="accentSoft">{item.page == null ? 'Sin página' : `Pág. ${item.page}`}</ThemedText>
                     </View>
                   </Pressable>
                 )) : (
@@ -843,26 +802,27 @@ export default function ReaderScreen() {
                 )
               ) : null}
 
-              {activeAnnotationTab === 'highlights' ? (
-                highlights.length ? highlights.map((item) => (
-                  <Pressable key={item.id} accessibilityRole="button"
-                    accessibilityLabel={`Ir al highlight de la página ${item.page}`}
-                    onPress={() => openAnnotationPage(item.page)}
+              {activeAnnotationTab === 'fragments' ? (
+                fragments.length ? fragments.map((item) => (
+                  <Pressable key={`${item.source}:${item.id}`} accessibilityRole={item.page == null ? undefined : 'button'}
+                    accessibilityLabel={item.page == null ? undefined : `Ir al fragmento de la página ${item.page}`}
+                    onPress={item.page == null ? undefined : () => openAnnotationPage(item.page!)}
                     style={[styles.annotationCard, { backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]}>
-                    <View style={[styles.highlightColorStrip, { backgroundColor: item.color }]} />
+                    <View style={[styles.highlightColorStrip, { backgroundColor: item.source === 'pdf' ? item.color : theme.border }]} />
                     <View style={styles.annotationCardBody}>
                       <ThemedText type="small" numberOfLines={3}>{item.text}</ThemedText>
+                      {item.source === 'legacy' && item.note ? <ThemedText type="small" themeColor="textMuted">{item.note}</ThemedText> : null}
                     </View>
                     <View style={[styles.annotationPageBadge, { backgroundColor: theme.surfaceElevated }]}>
-                      <ThemedText type="smallBold" themeColor="accentSoft">Pág. {item.page}</ThemedText>
+                      <ThemedText type="smallBold" themeColor="accentSoft">{item.page == null ? 'Sin página' : `Pág. ${item.page}`}</ThemedText>
                     </View>
                   </Pressable>
                 )) : (
                   <View style={styles.annotationEmptyState}>
                     <SymbolView name={{ ios: 'highlighter', android: 'ink_highlighter', web: 'ink_highlighter' }} size={24} tintColor={theme.textMuted} />
-                    <ThemedText type="smallBold" themeColor="textSecondary">Sin highlights</ThemedText>
+                    <ThemedText type="smallBold" themeColor="textSecondary">Sin fragmentos</ThemedText>
                     <ThemedText type="small" themeColor="textMuted" style={styles.annotationEmptyCopy}>
-                      Mantén presionada una palabra del libro y elige un color para resaltar.
+                      Mantén presionada una palabra del libro y elige un color para guardar un fragmento.
                     </ThemedText>
                   </View>
                 )
@@ -923,11 +883,11 @@ export default function ReaderScreen() {
             Página {selection.pageIndex + 1} · {selection.menuAtBottom === undefined ? 'toca otra palabra para ampliar' : 'arrastra los tiradores o toca otra palabra'}
           </ThemedText>
           <View style={styles.selectionActions}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Elegir color de resaltado" disabled={savingHighlight}
+            <Pressable accessibilityRole="button" accessibilityLabel="Guardar fragmento" disabled={savingHighlight}
               onPress={() => setHighlightPaletteVisible((visible) => !visible)} style={[styles.markerAction, { backgroundColor: theme.surfaceSelected }]}>
               <SymbolView name={{ ios: 'highlighter', android: 'ink_highlighter', web: 'ink_highlighter' }} size={20} tintColor={theme.accentSoft} />
+              <ThemedText type="smallBold" themeColor="accentSoft">Guardar fragmento</ThemedText>
             </Pressable>
-            <Pressable accessibilityRole="button" onPress={prepareQuoteFromSelection} style={styles.selectionAction}><ThemedText type="smallBold">Frase</ThemedText></Pressable>
             <Pressable accessibilityRole="button" onPress={prepareNoteFromSelection} style={styles.selectionAction}><ThemedText type="smallBold">Nota</ThemedText></Pressable>
             <Pressable accessibilityRole="button" onPress={copySelection} style={styles.selectionAction}><ThemedText type="smallBold">Copiar</ThemedText></Pressable>
             <Pressable accessibilityRole="button" onPress={() => { setSelectionMenuVisible(false); setSelection(null); clearNativeSelection(); }} style={styles.selectionClose}>
@@ -935,7 +895,7 @@ export default function ReaderScreen() {
             </Pressable>
           </View>
           {highlightPaletteVisible ? <View style={[styles.highlightPalette, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            {HIGHLIGHT_COLORS.map((color, index) => <Pressable key={color} accessibilityRole="button" accessibilityLabel={`Resaltar en color ${['miel', 'salvia', 'rosa', 'lavanda'][index]}`}
+            {HIGHLIGHT_COLORS.map((color, index) => <Pressable key={color} accessibilityRole="button" accessibilityLabel={`Guardar fragmento en color ${['miel', 'salvia', 'rosa', 'lavanda'][index]}`}
               disabled={savingHighlight} onPress={() => void saveSelectedHighlight(color)} style={styles.highlightColorTouch}>
               <View style={[styles.highlightColorDot, { backgroundColor: color, borderColor: theme.border }]} />
             </Pressable>)}
@@ -958,7 +918,7 @@ export default function ReaderScreen() {
           </View> : null}
         </View> : selectedHighlight ? <View style={[styles.selectionMenu, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
           <ThemedText type="smallBold" numberOfLines={2} style={styles.selectionPreview}>{selectedHighlight.text}</ThemedText>
-          <ThemedText type="small" themeColor="textMuted">Highlight · Página {selectedHighlight.page}</ThemedText>
+          <ThemedText type="small" themeColor="textMuted">Fragmento · Página {selectedHighlight.page}</ThemedText>
           <View style={styles.selectionActions}>
             <Pressable accessibilityRole="button" onPress={cycleSelectedHighlightColor} style={[styles.selectionAction, { backgroundColor: theme.surfaceSelected }]}><ThemedText type="smallBold" themeColor="accentSoft">Cambiar color</ThemedText></Pressable>
             <Pressable accessibilityRole="button" onPress={removeSelectedHighlight} style={styles.selectionAction}><ThemedText type="smallBold" themeColor="error">Eliminar</ThemedText></Pressable>
@@ -991,32 +951,6 @@ export default function ReaderScreen() {
         ) : null}
       </View>
       </KeyboardAvoidingView>
-
-      <Modal visible={quoteModalVisible} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={() => setQuoteModalVisible(false)}>
-        <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <Pressable accessibilityLabel="Cerrar ventana" style={styles.modalBackdrop} onPress={() => setQuoteModalVisible(false)} />
-          <View style={[styles.quoteModal, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <View style={styles.modalHeading}>
-              <View style={styles.modalTitleGroup}>
-                <ThemedText type="subtitle">Guardar una frase</ThemedText>
-                <ThemedText type="small" themeColor="textMuted">{book?.title}{page ? ` · Página ${page}` : ''}</ThemedText>
-              </View>
-              <IconButton accessibilityLabel="Cerrar" variant="subtle" onPress={() => setQuoteModalVisible(false)}
-                icon={<SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={18} tintColor={theme.textSecondary} />} />
-            </View>
-            <TextInput accessibilityLabel="Texto de la frase" value={quoteText} onChangeText={setQuoteText}
-              placeholder="Escribe o pega aquí tu fragmento favorito…" placeholderTextColor={theme.textMuted}
-              multiline textAlignVertical="top" style={[styles.quoteInput, styles.quoteTextInput, { color: theme.text, backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]} />
-            <TextInput accessibilityLabel="Nota personal opcional" value={quoteNote} onChangeText={setQuoteNote}
-              placeholder="Añade una nota personal (opcional)" placeholderTextColor={theme.textMuted}
-              multiline textAlignVertical="top" style={[styles.quoteInput, styles.noteInput, { color: theme.text, backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]} />
-            <View style={styles.modalActions}>
-              <Button title="Cancelar" variant="ghost" onPress={() => setQuoteModalVisible(false)} />
-              <Button title="Guardar frase" loading={savingQuote} disabled={savingQuote} onPress={() => void saveQuote()} />
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
 
       <Modal visible={bookmarkModalVisible} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={() => setBookmarkModalVisible(false)}>
         <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -1090,7 +1024,7 @@ const styles = StyleSheet.create({
   selectionMenu: { position: 'absolute', zIndex: 6, top: 70, left: Spacing.two, right: Spacing.two, alignSelf: 'center', maxWidth: 620, borderWidth: Borders.subtle, borderRadius: 16, paddingHorizontal: Spacing.two, paddingVertical: Spacing.one, gap: 4, elevation: 12 },
   selectionMenuBottom: { top: undefined, bottom: 82 },
   selectionPreview: { lineHeight: 21 }, selectionActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, flexWrap: 'wrap' },
-  markerAction: { width: 42, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
+  markerAction: { minHeight: 38, paddingHorizontal: 10, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   highlightPalette: { alignSelf: 'flex-start', maxWidth: '100%', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.one, borderWidth: Borders.subtle, borderRadius: 18, paddingHorizontal: Spacing.one, paddingVertical: 2, elevation: 14 },
   highlightColorTouch: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   highlightColorDot: { width: 26, height: 26, borderWidth: Borders.subtle, borderRadius: 13 },
@@ -1101,8 +1035,6 @@ const styles = StyleSheet.create({
   modalBackdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(4, 2, 12, 0.72)' },
   quoteModal: { width: '100%', maxWidth: 520, maxHeight: '88%', borderWidth: Borders.subtle, borderRadius: 24, padding: Spacing.four, gap: Spacing.three },
   modalHeading: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two }, modalTitleGroup: { flex: 1, gap: Spacing.one },
-  quoteInput: { borderWidth: Borders.subtle, borderRadius: 14, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, fontSize: 15, lineHeight: 22 },
   bookmarkNameInput: { minHeight: 48, borderWidth: Borders.subtle, borderRadius: 14, paddingHorizontal: Spacing.three, fontSize: 15 },
-  quoteTextInput: { minHeight: 130, maxHeight: 250 }, noteInput: { minHeight: 68, maxHeight: 110 },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: Spacing.two },
 });

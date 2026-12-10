@@ -8,7 +8,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { localDateKey, shiftDateKey } from '@/features/profile/reading-streak';
 import { Radii, Spacing, Typography } from '@/theme';
 
-const weekday = new Intl.DateTimeFormat('es-CO', { weekday: 'narrow' });
+const weekdays = ['do', 'lu', 'ma', 'mi', 'ju', 'vi', 'sá'];
 const fullDate = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric', month: 'long' });
 const activeFlame = require('../../assets/images/streak-flame-active.png');
 const inactiveFlame = require('../../assets/images/streak-flame-inactive.png');
@@ -24,7 +24,7 @@ export function HomeReadingWeek({ activeDays, bestStreak }: {
   const days = Array.from({ length: 7 }, (_, index) => {
     const key = shiftDateKey(today, index - 6);
     const date = new Date(`${key}T12:00:00`);
-    return { key, label: weekday.format(date), description: fullDate.format(date), read: active.has(key) };
+    return { key, label: weekdays[date.getDay()], description: fullDate.format(date), read: active.has(key), today: key === today };
   });
   const count = days.filter((day) => day.read).length;
   const bestStreakLabel = `${bestStreak} ${bestStreak === 1 ? 'día' : 'días'}`;
@@ -33,7 +33,7 @@ export function HomeReadingWeek({ activeDays, bestStreak }: {
     <View style={[styles.panel, { backgroundColor: theme.readingWeekSurface, borderColor: theme.border }]}>
       <ThemedText accessibilityRole="header" type="subtitle" style={styles.heading}>Tu semana de lectura</ThemedText>
       <View style={styles.summary}>
-        <ThemedText type="small" themeColor="textSecondary">{count} de 7 días con lectura</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary" style={styles.dayCount}>{count} de 7 días con lectura</ThemedText>
         <View accessible accessibilityLabel={`Racha máxima, ${bestStreakLabel}`}
           style={[styles.bestStreak, { backgroundColor: theme.surfaceElevated }]}>
           <Image source={bestStreakCandle} contentFit="contain" style={styles.candle} accessible={false} />
@@ -45,10 +45,12 @@ export function HomeReadingWeek({ activeDays, bestStreak }: {
       </View>
       <View style={styles.week}>
         {days.map((day) => (
-          <View key={day.key} accessible accessibilityLabel={`${day.description}, ${day.read ? 'con lectura' : 'sin lectura'}`}
+          <View key={day.key} accessible accessibilityLabel={`${day.today ? 'Hoy, ' : ''}${day.description}, ${day.read ? 'con lectura' : 'sin lectura'}`}
             style={styles.day}>
-            <ThemedText type={day.key === today ? 'smallBold' : 'small'}>{day.label}</ThemedText>
-            <Image source={day.read ? activeFlame : inactiveFlame} contentFit="contain" style={styles.flame} accessible={false} />
+            <ThemedText type={day.today ? 'smallBold' : 'small'}>{day.label}</ThemedText>
+            <View style={[styles.flameFrame, day.today && { borderColor: theme.accentLavender }]}>
+              <Image source={day.read ? activeFlame : inactiveFlame} contentFit="contain" style={styles.flame} accessible={false} />
+            </View>
           </View>
         ))}
       </View>
@@ -63,15 +65,17 @@ export function HomeReadingWeek({ activeDays, bestStreak }: {
 }
 
 const styles = StyleSheet.create({
-  panel: { minWidth: 0, gap: Spacing.two + Spacing.one, paddingVertical: Spacing.two + Spacing.one, borderRadius: Radii.large, borderWidth: StyleSheet.hairlineWidth },
+  panel: { minWidth: 0, gap: Spacing.two + Spacing.one, paddingVertical: Spacing.three, borderRadius: Radii.large, borderWidth: StyleSheet.hairlineWidth },
   heading: { ...Typography.subtitle, marginHorizontal: Spacing.three },
-  summary: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.one, marginHorizontal: Spacing.three },
-  bestStreak: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: Spacing.one, borderRadius: Radii.medium, paddingVertical: Spacing.one, paddingRight: Spacing.two },
-  bestStreakCopy: { flexShrink: 1 },
-  candle: { width: 34, height: 34 },
+  summary: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, marginHorizontal: Spacing.three },
+  dayCount: { flex: 1, minWidth: 0 },
+  bestStreak: { maxWidth: '58%', flexDirection: 'row', alignItems: 'center', gap: Spacing.one, borderRadius: Radii.medium, paddingVertical: Spacing.one, paddingRight: Spacing.two },
+  bestStreakCopy: { flexShrink: 1, minWidth: 0 },
+  candle: { width: 28, height: 28 },
   week: { flexDirection: 'row', width: '80%', alignSelf: 'center', justifyContent: 'space-between', gap: Spacing.one },
   day: { flex: 1, minWidth: 0, maxWidth: 34, alignItems: 'center', gap: Spacing.one },
-  flame: { width: '100%', height: 34 },
+  flameFrame: { width: '100%', aspectRatio: 1, justifyContent: 'center', borderWidth: 1, borderColor: 'transparent', borderRadius: Radii.pill },
+  flame: { width: '100%', height: '100%' },
   footer: { marginHorizontal: Spacing.three },
   action: { alignSelf: 'flex-start' },
 });

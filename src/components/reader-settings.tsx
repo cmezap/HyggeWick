@@ -1,6 +1,7 @@
+import { useAppViewport, useLayoutFade } from '@/components/app-viewport';
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, View, useWindowDimensions } from 'react-native';
-import { useReducedMotion } from 'react-native-reanimated';
+import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SymbolView } from 'expo-symbols';
 
@@ -58,8 +59,9 @@ function Options<Value extends string | boolean>({ label, value, options, onChan
 
 export function ReaderSettings({ visible, preferences: prefs, onChange, onClose }: Props) {
   const theme = useTheme();
-  const { width, fontScale } = useWindowDimensions();
+  const { width, fontScale } = useAppViewport();
   const wide = width / fontScale >= 700;
+  const layoutFade = useLayoutFade(wide);
   const reduceMotion = useReducedMotion();
   const [category, setCategory] = useState<(typeof categories)[number]['id']>('appearance');
 
@@ -72,7 +74,7 @@ export function ReaderSettings({ visible, preferences: prefs, onChange, onClose 
             icon={<SymbolView name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }} size={22} tintColor={theme.accent} />} />
           <ThemedText accessibilityRole="header" type="subtitle" style={styles.title}>Configuración de lectura</ThemedText>
         </View>
-        <View style={[styles.body, wide && styles.bodyWide]}>
+        <Animated.View style={[styles.body, wide && styles.bodyWide, layoutFade]}>
           <View style={[styles.categories, wide && styles.categoriesWide, { backgroundColor: theme.backgroundSecondary, borderColor: theme.divider }]}>
             {categories.map(({ id, label }) => (
               <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: category === id }}
@@ -113,7 +115,7 @@ export function ReaderSettings({ visible, preferences: prefs, onChange, onClose 
                 options={[{ value: true, label: 'Continuo' }, { value: false, label: 'Exacto' }]} />
             ) : null}
           </ScrollView>
-        </View>
+        </Animated.View>
       </SafeAreaView>
     </Modal>
   );

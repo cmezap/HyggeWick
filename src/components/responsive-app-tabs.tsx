@@ -7,14 +7,14 @@ import {
   type TabTriggerSlotProps,
 } from 'expo-router/ui';
 import { SymbolView } from 'expo-symbols';
-import { useWindowDimensions, Pressable, StyleSheet, View, type PressableInstance } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, StyleSheet, View, type PressableInstance } from 'react-native';
 import type { ReactNode, Ref } from 'react';
 import { usePathname, type Href } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
 import { Borders, Layout, Radii, Spacing } from '@/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { sidebarWidth, useAppViewport } from '@/components/app-viewport';
 
 type Destination = 'home' | 'library' | 'activity' | 'profile';
 
@@ -26,20 +26,18 @@ const destinationIcons = {
 } as const;
 
 export function ResponsiveAppTabs() {
-  const { width, height } = useWindowDimensions();
-  const isLandscape = width > height;
-  const isWide = width >= Layout.tabletLandscapeBreakpoint || (isLandscape && width >= 600);
+  const { sidebar: isWide, padding } = useAppViewport();
   const pathname = usePathname();
   const isImmersiveScreen = pathname === '/pdf-poc' || pathname === '/reader' || pathname.startsWith('/metadata/') || pathname.startsWith('/book/');
   const theme = useTheme();
 
   return (
     <Tabs asChild>
-      <SafeAreaView
-        edges={['top', 'right', 'bottom', 'left']}
+      <View
         style={[
           styles.safeArea,
           isWide && styles.wideLayout,
+          padding,
           { backgroundColor: theme.background },
         ]}>
         <TabSlot style={styles.content} />
@@ -63,7 +61,7 @@ export function ResponsiveAppTabs() {
             <TabTrigger name="book-detail" href={'/book/[id]' as Href} style={styles.hiddenTrigger} />
           </ResponsiveTabList>
         </TabList>
-      </SafeAreaView>
+      </View>
     </Tabs>
   );
 }
@@ -171,7 +169,7 @@ const styles = StyleSheet.create({
     borderTopWidth: Borders.subtle,
   },
   sidebar: {
-    width: 196,
+    width: sidebarWidth,
     height: '100%',
     flexDirection: 'column',
     justifyContent: 'space-between',

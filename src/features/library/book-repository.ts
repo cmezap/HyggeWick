@@ -27,6 +27,8 @@ export type Book = {
   coverPath: string | null;
   hideCoverDetails?: boolean;
   readingTimeSeconds: number;
+  rating?: number | null;
+  review?: string;
   updatedAt: string;
 };
 
@@ -142,6 +144,12 @@ async function database() {
       if (!existingColumns.has('reading_time_seconds')) {
         await db.execAsync('ALTER TABLE books ADD COLUMN reading_time_seconds INTEGER NOT NULL DEFAULT 0');
       }
+      if (!existingColumns.has('rating')) {
+        await db.execAsync('ALTER TABLE books ADD COLUMN rating INTEGER CHECK (rating BETWEEN 1 AND 5)');
+      }
+      if (!existingColumns.has('review')) {
+        await db.execAsync("ALTER TABLE books ADD COLUMN review TEXT NOT NULL DEFAULT ''");
+      }
       await db.execAsync('CREATE UNIQUE INDEX IF NOT EXISTS books_content_hash_idx ON books(content_hash) WHERE content_hash IS NOT NULL');
       return db;
     })().catch((error) => {
@@ -168,6 +176,8 @@ function fromRow(row: Record<string, unknown>): Book {
     coverPath: row.cover_path == null ? null : String(row.cover_path),
     hideCoverDetails: Number(row.hide_cover_details) === 1,
     readingTimeSeconds: row.reading_time_seconds == null ? 0 : Math.max(0, Number(row.reading_time_seconds)),
+    rating: row.rating == null ? null : Number(row.rating),
+    review: String(row.review ?? ''),
     updatedAt: String(row.updated_at),
   };
 }
@@ -192,6 +202,12 @@ export async function getBookById(id: string): Promise<Book | null> {
   const db = await database();
   const row = await db.getFirstAsync<Record<string, unknown>>('SELECT * FROM books WHERE id = ?', id);
   return row ? fromRow(row) : null;
+}
+
+export async function saveBookReview(id: string, rating: number | null, review: string): Promise<void> {
+  const db = await database();
+  const result = await db.runAsync('UPDATE books SET rating = ?, review = ? WHERE id = ?', rating, review.trim(), id);
+  if (!result.changes) throw new Error('No se encontró el libro.');
 }
 
 export async function insertBook(input: NewBook): Promise<Book> {

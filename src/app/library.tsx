@@ -1,3 +1,4 @@
+import { useAppViewport } from '@/components/app-viewport';
 import { pickPdf } from '@/features/library/pick-pdf';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
@@ -6,7 +7,6 @@ import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, TextInput, View,
-  useWindowDimensions,
 } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -55,12 +55,8 @@ function readingStateDotColor(book: Book, theme: ReturnType<typeof useTheme>): s
 export default function LibraryScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const [containerWidth, setContainerWidth] = useState<number | null>(null);
 
-  const isLandscape = windowWidth > windowHeight;
-  const hasSidebar = windowWidth >= Layout.tabletLandscapeBreakpoint || (isLandscape && windowWidth >= 600);
-  const effectiveWidth = containerWidth ?? (hasSidebar ? Math.max(0, windowWidth - 196) : windowWidth);
+  const { tabContentWidth: effectiveWidth } = useAppViewport();
 
   const isWide = effectiveWidth >= 600;
   const { columns, cellWidth, cellHorizontalPadding, gridHorizontalMargin } = getLibraryGridLayout(effectiveWidth);
@@ -440,13 +436,7 @@ export default function LibraryScreen() {
 
   // ─── Render ──────────────────────────────────────────────────────────────────
   return (
-    <ThemedView
-      style={styles.screen}
-      onLayout={(event) => {
-        const measured = Math.floor(event.nativeEvent.layout.width);
-        if (measured > 0 && measured !== containerWidth) setContainerWidth(measured);
-      }}
-    >
+    <ThemedView style={styles.screen}>
       <FlatList
         data={visibleBooks}
         renderItem={renderBook}

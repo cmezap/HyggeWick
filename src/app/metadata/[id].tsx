@@ -1,8 +1,9 @@
+import { useAppViewport } from '@/components/app-viewport';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
 import { ThemedText } from '@/components/themed-text';
@@ -22,7 +23,7 @@ export default function MetadataEditorScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { width } = useWindowDimensions();
+  const { width } = useAppViewport();
   const wide = width >= Layout.tabletBreakpoint;
   const [book, setBook] = useState<Book | null>(null);
   const [form, setForm] = useState<Form>(EMPTY_FORM);

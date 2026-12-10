@@ -14,7 +14,7 @@
       "package": "com.hyggewick.app",
       "adaptiveIcon": {
         "backgroundColor": "#01010B",
-        "foregroundImage": "./assets/images/Hyggewick_icon.png"
+        "foregroundImage": "./assets/images/hyggewick-adaptive-foreground.png"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -27,9 +27,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "backgroundColor": "#01010B",
+          "image": "./assets/images/Hyggewick_icon.png",
+          "imageWidth": 136
         }
       ],
       "expo-sqlite"

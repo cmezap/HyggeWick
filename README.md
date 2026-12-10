@@ -10,13 +10,13 @@ La aplicación ya cuenta con los flujos principales de biblioteca, lectura y seg
 
 - Inicio adaptable con lectura activa, estante de libros recientes, actividad de los últimos siete días, racha máxima, recuerdo de lectura y sugerencia de un libro pendiente.
 - Importación de PDF, búsqueda, filtros, orden, favoritos y eliminación con opción breve para deshacer.
-- Ficha del libro con edición de metadatos y portada.
+- Ficha del libro con edición de metadatos y portada, constelación de actividad, fragmentos guardados y reseña personal con estrellas.
 - Lector PDF nativo Android con progreso y restauración de página, controles de navegación, marcadores y copia de texto.
 - Selección continua por línea con tiradores en Android y resaltados persistentes con cuatro colores. Los márgenes se aplican al contenedor del visor para mantener alineados los toques y los resaltados.
-- Frases favoritas, notas y marcadores asociados al libro.
+- Fragmentos guardados desde la selección del PDF, notas y marcadores asociados al libro. Las frases de versiones anteriores se muestran en la colección de fragmentos.
 - Actividad de lectura, estadísticas, perfil editable, avatar, racha y calendario semanal.
 - Persistencia offline-first mediante SQLite y almacenamiento privado local.
-- Navegación adaptable, tema claro/oscuro y componentes de interfaz reutilizables.
+- Navegación adaptable con una medición compartida y un fundido breve al girar, tema claro/oscuro y componentes de interfaz reutilizables.
 
 ### Límites actuales
 
@@ -54,6 +54,7 @@ La interfaz web puede iniciarse con `npm run web`, pero no incluye el lector PDF
 
 ## Documentación
 
+- [Cambios de interfaz, ficha y rotación](docs/INTERFAZ_Y_ROTACION.md)
 - [`docs/BUILD_5.0_PROGRESS.md`](docs/BUILD_5.0_PROGRESS.md): arquitectura de selección PDF, highlights, perfil, QA y pendientes de dispositivo.
 - [`docs/BUILD_4.0_PROGRESS.md`](docs/BUILD_4.0_PROGRESS.md): cambios anteriores de navegación y persistencia del lector; su bloqueo de selección quedó resuelto en Build 5.0.
 - [`src/features/library/PERSISTENCE.md`](src/features/library/PERSISTENCE.md): esquema, migraciones, archivos locales y reglas de persistencia.
