@@ -10,6 +10,10 @@ Las frases favoritas de versiones anteriores se conservan en `favorite_quotes`, 
 
 El catálogo añade `books.rating` y `books.review` al abrir una base anterior. La calificación admite valores de 1 a 5 o `NULL`. La reseña parte de un texto vacío. Ambas se guardan juntas en una sola actualización del libro.
 
+`book_reading_sessions` registra el tiempo activo de cada visita al lector en primer plano y lo atribuye a la fecha local de inicio. Cada guardado actualiza la duración acumulada de la sesión. SQLite añade solo la diferencia al total del libro, incluso si llega un guardado repetido. Los totales anteriores se conservan y la constelación suma las sesiones de cada día desde que se empiezan a registrar.
+
+La migración de Open Library añade `books.isbn`, `books.open_library_author` y `books.open_library_work` como campos opcionales. Se guardan junto a los metadatos al confirmar el formulario. Si el usuario elige una portada remota, se descarga al almacenamiento privado de portadas y la ficha usa esa ruta local.
+
 Los marcadores se guardan en `reading_bookmarks`, asociados a `books.id` mediante clave foránea con borrado en cascada. La migración `reading_bookmarks_v1` es idempotente y crea la tabla, el índice por libro/fecha y la restricción única por libro/página dentro de una transacción. Si se vuelve a guardar la misma página, se actualiza el nombre y se conserva la fecha original; sin nombre se usa `Página N`.
 
 Las notas de lectura se guardan en `reading_notes`, asociadas a `books.id` mediante clave foránea con borrado en cascada. La migración `reading_notes_v1` crea la tabla y sus índices por libro/fecha y libro/página dentro de una transacción. Cada nota requiere una página y contenido no vacío, admite título opcional y conserva `created_at` mientras `updated_at` cambia al editar. Se permiten varias notas en una misma página.

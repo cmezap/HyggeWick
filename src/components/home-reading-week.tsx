@@ -57,7 +57,7 @@ export function HomeReadingWeek({ activeDays, bestStreak }: {
       <View style={styles.footer}>
         <Link href="/activity" asChild>
           <Button title="Ver progreso" variant="ghost" size="small"
-            style={StyleSheet.flatten([styles.action, { backgroundColor: theme.homeActionSurface }])} />
+            style={StyleSheet.flatten([styles.action, { backgroundColor: theme.surfaceElevated }])} />
         </Link>
       </View>
     </View>

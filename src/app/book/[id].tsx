@@ -4,17 +4,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, Platform, Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeInUp, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { BookReview } from '@/components/book-review';
+import { RelatedAuthorBooks } from '@/components/related-author-books';
 import { ReadingConstellation } from '@/components/reading-constellation';
+import { constellationExample } from '@/features/library/constellation-example';
 import { ThemedText } from '@/components/themed-text';
 import { BookCover } from '@/components/book-cover';
 import { ThemedView } from '@/components/themed-view';
 import { ReadingNoteEditor } from '@/components/reading-note-editor';
 import { Button, IconButton } from '@/components/ui';
 import { SurfaceScheme, useTheme } from '@/hooks/use-theme';
-import { formatReadingTime, getBookById, setBookFavorite, type Book } from '@/features/library/book-repository';
+import { formatReadingTime, getBookById, getBookReadingTimeByDay, setBookFavorite, type Book, type BookReadingTimeDay } from '@/features/library/book-repository';
 import { deleteFavoriteQuote, getFavoriteQuotes, type FavoriteQuote } from '@/features/library/quote-repository';
 import { combineReadingFragments } from '@/features/library/fragment-repository';
 import { deleteReadingBookmark, getReadingBookmarks, type ReadingBookmark } from '@/features/library/bookmark-repository';
@@ -26,23 +29,37 @@ import { Borders, Layout, Radii, Spacing, Typography } from '@/theme';
 
 type DetailSection = 'resumen' | 'actividad' | 'recuerdos' | 'diario';
 type MemoryKind = 'Fragmento' | 'Nota' | 'Marcador';
+const detailSections = ['resumen', 'actividad', 'diario', 'recuerdos'] as const;
+const summaryBanners = [
+  require('../../../assets/images/book-summary-moonlit-window.png'),
+  require('../../../assets/images/book-summary-observatory.png'),
+  require('../../../assets/images/book-summary-magic-portal.png'),
+];
+const diarySticker = require('../../../assets/images/hyggewick-magic-quill.png');
 
 export default function BookDetailScreen() {
-  return <SurfaceScheme.Provider value="dark"><BookDetail /></SurfaceScheme.Provider>;
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <SurfaceScheme.Provider value="dark"><BookDetail key={id} id={id} /></SurfaceScheme.Provider>;
 }
 
-function BookDetail() {
+function BookDetail({ id }: { id: string }) {
   const theme = useTheme();
   const router = useRouter();
   const pathname = usePathname();
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const { width: screenWidth } = useAppViewport();
+  const [summaryBanner] = useState(() => summaryBanners[Math.floor(Math.random() * summaryBanners.length)]);
+  const { width: screenWidth, fontScale } = useAppViewport();
   const contentWidth = Math.max(0, Math.min(1080, screenWidth - 2 * Spacing.four));
-  const wideSummary = contentWidth >= 832;
-  const chartViewportWidth = contentWidth - 2 * (Spacing.three + Borders.subtle);
+  const wideSummary = contentWidth / fontScale >= 820;
+  const compactSummary = contentWidth / fontScale < 410;
+  const pairedActivity = contentWidth / fontScale >= 660;
+  const activityWidth = pairedActivity ? Math.floor((contentWidth - Spacing.three) * 0.6) : contentWidth;
+  const chartViewportWidth = activityWidth - 2 * (Spacing.three + Borders.subtle);
   const reduceMotion = useReducedMotion();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const sectionOffsets = useRef<Partial<Record<DetailSection, number>>>({});
+  const activityOffset = useRef(0);
+  const chartLayout = useRef<{ y: number; height: number } | null>(null);
+  const scrollViewport = useRef({ y: 0, height: 0 });
   const progressValue = useSharedValue(0);
   const [activeSection, setActiveSection] = useState<DetailSection>('resumen');
   const [memoryFilter, setMemoryFilter] = useState<MemoryKind | null>(null);
@@ -64,6 +81,12 @@ function BookDetail() {
   const [highlightsLoading, setHighlightsLoading] = useState(true);
   const [highlightsError, setHighlightsError] = useState<string | null>(null);
   const [readingDays, setReadingDays] = useState<BookReadingDay[]>([]);
+  const [readingTimeDays, setReadingTimeDays] = useState<BookReadingTimeDay[]>([]);
+  const [constellationDemo, setConstellationDemo] = useState(0);
+  const [constellationVisible, setConstellationVisible] = useState(false);
+  const [readingTimeError, setReadingTimeError] = useState(false);
+  const [activityError, setActivityError] = useState(false);
+  const [showFullDiary, setShowFullDiary] = useState(false);
   const [showFullCollection, setShowFullCollection] = useState(false);
 
   useEffect(() => {
@@ -79,16 +102,36 @@ function BookDetail() {
 
   const scrollToSection = (section: DetailSection) => {
     setActiveSection(section);
-    const y = sectionOffsets.current[section];
-    if (y != null) scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: !reduceMotion });
+    const y = sectionOffset(section);
+    if (y != null) scrollRef.current?.scrollTo({ y: section === 'resumen' ? 0 : Math.max(0, y + Spacing.five - Spacing.two), animated: !reduceMotion });
+  };
+
+  const sectionOffset = (section: DetailSection) => {
+    const local = sectionOffsets.current[section];
+    return local == null ? undefined : local + (section === 'actividad' || section === 'diario' ? activityOffset.current : 0);
+  };
+
+  const updateConstellationVisibility = () => {
+    const panelTop = sectionOffset('actividad');
+    const chart = chartLayout.current;
+    const viewport = scrollViewport.current;
+    if (!chart || panelTop == null || viewport.height <= 0) return;
+    const chartTop = Spacing.five + panelTop + chart.y;
+    const overlap = Math.min(chartTop + chart.height, viewport.y + viewport.height) - Math.max(chartTop, viewport.y);
+    const visible = overlap >= Math.min(96, viewport.height / 2);
+    if (visible !== constellationVisible) setConstellationVisible(visible);
   };
 
   const recordSectionOffset = (section: DetailSection) => (event: { nativeEvent: { layout: { y: number } } }) => {
     sectionOffsets.current[section] = event.nativeEvent.layout.y;
+    if (section === 'actividad') updateConstellationVisibility();
   };
 
   useFocusEffect(useCallback(() => {
     let active = true;
+    chartLayout.current = null;
+    scrollViewport.current = { y: 0, height: 0 };
+    setConstellationVisible(false);
     setLoading(true); setError(null);
     setQuotesLoading(true); setQuotesError(null);
     setBookmarksLoading(true); setBookmarksError(null);
@@ -99,6 +142,9 @@ function BookDetail() {
     setNotes([]);
     setHighlights([]);
     setReadingDays([]);
+    setReadingTimeDays([]);
+    setReadingTimeError(false);
+    setActivityError(false);
     void getBookById(id).then(async (result) => {
       if (active) {
         setBook(result);
@@ -117,7 +163,9 @@ function BookDetail() {
         try { const items = await getReadingHighlights(result.id); if (active) setHighlights(items); }
         catch { if (active) setHighlightsError('No se pudieron cargar los fragmentos resaltados.'); }
         try { const days = await getBookReadingActivity(result.id); if (active) setReadingDays(days); }
-        catch { if (active) setReadingDays([]); }
+        catch { if (active) setActivityError(true); }
+        try { const timeDays = await getBookReadingTimeByDay(result.id); if (active) setReadingTimeDays(timeDays); }
+        catch { if (active) setReadingTimeError(true); }
       }
     }).catch(() => { if (active) setError('No se pudieron cargar los datos del libro.'); })
       .finally(() => { if (active) { setLoading(false); setQuotesLoading(false); setBookmarksLoading(false); setNotesLoading(false); setHighlightsLoading(false); } });
@@ -246,11 +294,9 @@ function BookDetail() {
     catch { setBook({ ...book, isFavorite: !next }); setError('No se pudo actualizar el favorito.'); }
   };
 
-  const hasActivity = readingDays.length > 0;
   const fragments = combineReadingFragments(highlights, quotes);
   const hasMemories = fragments.length + notes.length + bookmarks.length > 0;
-  const visibleSections = (['resumen', 'actividad', 'diario', 'recuerdos'] as const)
-    .filter((section) => section !== 'diario' || hasActivity);
+  const memoriesLoading = quotesLoading || highlightsLoading || notesLoading || bookmarksLoading;
 
   return <ThemedView style={styles.screen}>
     <Stack.Screen options={{ title: book?.title ?? 'Libro', headerShown: false }} />
@@ -266,33 +312,52 @@ function BookDetail() {
         ['actividad', 'Actividad', 'chart.bar'],
         ['diario', 'Diario', 'calendar'],
         ['recuerdos', 'Recuerdos', 'quote.opening']
-      ] as const).filter(([section]) => visibleSections.includes(section)).map(([section, label, symbol]) => <Pressable key={section} accessibilityRole="button" accessibilityState={{ selected: activeSection === section }}
+      ] as const).map(([section, label, symbol]) => <Pressable key={section} accessibilityRole="button" accessibilityState={{ selected: activeSection === section }}
         onPress={() => scrollToSection(section)} style={[styles.contextNavItem, activeSection === section && { borderBottomColor: theme.accent, borderBottomWidth: 2 }]}>
         <SymbolView name={{ ios: symbol, android: section === 'resumen' ? 'menu_book' : section === 'actividad' ? 'bar_chart' : section === 'recuerdos' ? 'format_quote' : 'calendar_month', web: section === 'resumen' ? 'menu_book' : section === 'actividad' ? 'bar_chart' : section === 'recuerdos' ? 'format_quote' : 'calendar_month' }} size={15} tintColor={activeSection === section ? theme.accent : theme.textMuted} />
         <ThemedText type="small" style={{ color: activeSection === section ? theme.text : theme.textMuted }}>{label}</ThemedText>
       </Pressable>)}
     </ScrollView> : null}
     {loading || !contentWidth ? <View style={styles.loading}><ActivityIndicator color={theme.accent} /></View> : book ? <ScrollView ref={scrollRef} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+      onLayout={({ nativeEvent }) => {
+        scrollViewport.current.height = nativeEvent.layout.height;
+        updateConstellationVisibility();
+      }}
       onScroll={(event) => {
         // Keep the section tab in sync with the last section whose top has passed
         // the reading viewport's anchor line.
-        const y = event.nativeEvent.contentOffset.y + 100;
+        scrollViewport.current.y = event.nativeEvent.contentOffset.y;
+        updateConstellationVisibility();
+        const y = scrollViewport.current.y + 100 - Spacing.five;
         let current: DetailSection = 'resumen';
-        for (const section of visibleSections) if (sectionOffsets.current[section] != null && sectionOffsets.current[section]! <= y) current = section;
+        for (const section of detailSections) {
+          if (pairedActivity && section === 'diario' && activeSection !== 'diario') continue;
+          const top = sectionOffset(section);
+          if (top != null && top <= y) current = section;
+        }
         if (current !== activeSection) setActiveSection(current);
       }} scrollEventThrottle={120}>
       <View style={[styles.content, { width: contentWidth }]}>
         <View onLayout={recordSectionOffset('resumen')} style={[styles.summary, wideSummary && styles.summaryWide]}>
-          <View style={[styles.hero, wideSummary && styles.heroWide]}>
-            <BookCover book={book} style={styles.cover} />
-            <View style={styles.heroCopy}>
-              <ThemedText type="small" themeColor="accentSoft" style={styles.eyebrow}>TU BIBLIOTECA · {book.readingState === 'finished' ? 'TERMINADO' : book.readingState === 'reading' ? 'EN LECTURA' : 'PENDIENTE'}</ThemedText>
+          <Image source={summaryBanner} contentFit="cover" contentPosition="left center"
+            style={[StyleSheet.absoluteFill, styles.summaryArtwork]} accessible={false} />
+          <LinearGradient colors={[theme.background, `${theme.background}00`, theme.background]}
+            locations={compactSummary ? [0, 0.12, 1] : [0, 0.08, 0.68]}
+            start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+            style={StyleSheet.absoluteFill} pointerEvents="none" />
+          <LinearGradient colors={[theme.background, `${theme.background}00`, `${theme.background}00`, theme.background]}
+            locations={compactSummary ? [0, 0.08, 0.26, 0.7] : [0, 0.12, 0.8, 1]}
+            style={StyleSheet.absoluteFill} pointerEvents="none" />
+          <View style={[styles.hero, wideSummary && styles.heroWide, compactSummary && styles.heroCompact]}>
+            <BookCover book={book} style={[styles.cover, compactSummary && styles.coverCompact]} />
+            <View style={[styles.heroCopy, compactSummary && styles.heroCopyCompact]}>
+              <ThemedText type="smallBold" themeColor="accent" style={styles.eyebrow}>TU BIBLIOTECA · {book.readingState === 'finished' ? 'TERMINADO' : book.readingState === 'reading' ? 'EN LECTURA' : 'PENDIENTE'}</ThemedText>
               <ThemedText type="title" style={styles.title}>{book.title.replace(/\.pdf$/i, '')}</ThemedText>
               {book.author ? <ThemedText type="subtitle" themeColor="textSecondary" style={styles.author}>{book.author}</ThemedText> : null}
               <ThemedText type="small" themeColor="textMuted">Añadido el {new Date(book.dateAdded).toLocaleDateString('es-CO')}</ThemedText>
               {book.genre || book.series || book.volumeNumber ? <ThemedText type="small" themeColor="textMuted">{[book.genre, book.series, book.volumeNumber ? `Vol. ${book.volumeNumber}` : null].filter(Boolean).join(' · ')}</ThemedText> : null}
               <View style={styles.primaryActions}>
-                <Button title={book.readingState === 'pending' ? 'Comenzar a leer' : 'Continuar leyendo'} onPress={readBook} icon={<SymbolView name={{ ios: 'book.fill', android: 'menu_book', web: 'menu_book' }} size={18} tintColor={theme.textOnAccent} />} />
+                <Button title={book.readingState === 'pending' ? 'Comenzar a leer' : `Continuar en pág. ${book.currentPage}`} onPress={readBook} icon={<SymbolView name={{ ios: 'book.fill', android: 'menu_book', web: 'menu_book' }} size={18} tintColor={theme.textOnAccent} />} />
                 <IconButton accessibilityLabel={book.isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'} variant="subtle" onPress={() => void toggleFavorite()}
                   icon={<SymbolView name={{ ios: book.isFavorite ? 'heart.fill' : 'heart', android: book.isFavorite ? 'favorite' : 'favorite_border', web: book.isFavorite ? 'favorite' : 'favorite_border' }} size={21} tintColor={book.isFavorite ? theme.accentSoft : theme.textSecondary} />} />
                 <Button title="Editar" variant="secondary" onPress={editBook} />
@@ -302,11 +367,12 @@ function BookDetail() {
 
           {book.readingState !== 'pending' ? <View style={[styles.progressSection, wideSummary && styles.progressWide, styles.panel, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
             <View style={styles.sectionHeading}>
-              <Image source={require('../../../assets/images/streak-best-candle.png')} contentFit="contain" accessible={false} style={styles.candle} />
+              <SymbolView name={{ ios: 'safari', android: 'explore', web: 'explore' }} size={36}
+                tintColor={theme.accent} accessible={false} />
               <ThemedText type="subtitle" accessibilityRole="header">Tu recorrido</ThemedText>
             </View>
             <View style={styles.statsRow}>
-              <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250)} style={styles.stat}><ThemedText style={styles.statValue}>{Math.round(book.readingProgress * 100)}%</ThemedText><ThemedText type="small" themeColor="textMuted">completado</ThemedText></Animated.View>
+              <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250)} style={styles.stat}><ThemedText style={[styles.statValue, { color: theme.accent }]}>{Math.round(book.readingProgress * 100)}%</ThemedText><ThemedText type="small" themeColor="textMuted">completado</ThemedText></Animated.View>
               <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250).delay(35)} style={styles.stat}><ThemedText style={styles.statValue}>{book.currentPage}{book.totalPages ? <ThemedText style={styles.statTotal}> / {book.totalPages}</ThemedText> : null}</ThemedText><ThemedText type="small" themeColor="textMuted">página</ThemedText></Animated.View>
               <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250).delay(70)} style={styles.stat}><ThemedText style={styles.statValue}>{formatReadingTime(book.readingTimeSeconds ?? 0, true)}</ThemedText><ThemedText type="small" themeColor="textMuted">tiempo acumulado</ThemedText></Animated.View>
               <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250).delay(105)} style={styles.stat}><ThemedText style={styles.statValueSmall}>{book.lastOpenedAt ? new Date(book.lastOpenedAt).toLocaleDateString('es-CO') : '—'}</ThemedText><ThemedText type="small" themeColor="textMuted">última sesión</ThemedText></Animated.View>
@@ -320,35 +386,71 @@ function BookDetail() {
           <ThemedText themeColor="textSecondary" style={styles.description}>{book.description}</ThemedText>
         </View> : null}
 
-        <View onLayout={recordSectionOffset('actividad')} style={[styles.section, styles.panel, { backgroundColor: theme.backgroundSecondary, borderColor: theme.divider }]}>
-          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            <Image source={require('../../../assets/images/constellation-corner-stars.png')} contentFit="contain"
-              style={styles.constellationCornerTop} accessible={false} />
-            <Image source={require('../../../assets/images/constellation-corner-stars.png')} contentFit="contain"
-              style={styles.constellationCornerBottom} accessible={false} />
+        <View onLayout={({ nativeEvent }) => {
+          activityOffset.current = nativeEvent.layout.y;
+          updateConstellationVisibility();
+        }} style={[styles.activityGroup, pairedActivity && styles.activityGroupWide]}>
+          <View onLayout={recordSectionOffset('actividad')} style={[styles.section, styles.panel, { width: activityWidth, backgroundColor: theme.backgroundSecondary, borderColor: theme.divider }]}>
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <Image source={require('../../../assets/images/constellation-corner-stars.png')} contentFit="contain"
+                style={styles.constellationCornerTop} accessible={false} />
+              <Image source={require('../../../assets/images/constellation-corner-stars.png')} contentFit="contain"
+                style={styles.constellationCornerBottom} accessible={false} />
+            </View>
+            <View style={styles.sectionHeading}>
+              <SymbolView name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }} size={21} tintColor={theme.accent} />
+              <ThemedText type="subtitle" accessibilityRole="header">Constelación de lectura</ThemedText>
+            </View>
+            {__DEV__ ? <View style={styles.collectionActions}>
+              <Button title={constellationDemo ? 'Repetir animación' : 'Ver gráfico de ejemplo'} size="small" variant="secondary"
+                onPress={() => setConstellationDemo((value) => value + 1)} />
+              {constellationDemo ? <>
+                <Button title="Volver a mis datos" size="small" variant="ghost" onPress={() => setConstellationDemo(0)} />
+                <ThemedText type="small" themeColor="accent">Datos ficticios</ThemedText>
+              </> : null}
+            </View> : null}
+            <View onLayout={({ nativeEvent }) => {
+              chartLayout.current = nativeEvent.layout;
+              updateConstellationVisibility();
+            }}>
+              <ReadingConstellation key={constellationDemo} visible={constellationVisible}
+                days={constellationDemo ? constellationExample.days : readingDays}
+                timeDays={constellationDemo ? constellationExample.timeDays : readingTimeDays}
+                viewportWidth={chartViewportWidth} />
+            </View>
+            {!constellationDemo && activityError ? <ThemedText type="small" themeColor="error">No se pudo cargar el historial de páginas.</ThemedText> : null}
+            {!constellationDemo && readingTimeError ? <ThemedText type="small" themeColor="error">No se pudo cargar el tiempo de lectura diario.</ThemedText> : null}
           </View>
-          <View style={styles.sectionHeading}>
-            <SymbolView name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }} size={21} tintColor={theme.accent} />
-            <ThemedText type="subtitle" accessibilityRole="header">Constelación de lectura</ThemedText>
+
+          <View onLayout={recordSectionOffset('diario')} style={[styles.section, styles.panel, pairedActivity && styles.diaryWide, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
+            <ThemedText type="subtitle" accessibilityRole="header">Diario de lectura</ThemedText>
+            {activityError ? <ThemedText type="small" themeColor="error">No se pudo cargar el diario.</ThemedText> : readingDays.length ? <View>
+              {readingDays.slice(0, showFullDiary ? 8 : 3).map((day) => <View key={day.date} style={[styles.timelineEntry, { borderBottomColor: theme.divider }]}>
+                <SymbolView name={{ ios: 'calendar', android: 'calendar_month', web: 'calendar_month' }} size={18} tintColor={theme.accentSoft} />
+                <View style={styles.timelineCopy}>
+                  <ThemedText type="smallBold">{new Date(`${day.date}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' })}</ThemedText>
+                  <ThemedText type="small" themeColor="textMuted">{day.pages.length} {day.pages.length === 1 ? 'página nueva' : 'páginas nuevas'} · Última: {day.pages[day.pages.length - 1]}</ThemedText>
+                </View>
+              </View>)}
+              {readingDays.length > 3 ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: showFullDiary }}
+                onPress={() => setShowFullDiary((value) => !value)} style={styles.collectionAction}>
+                <ThemedText type="smallBold" themeColor="accent">{showFullDiary ? 'Mostrar menos' : 'Ver más fechas'}</ThemedText>
+              </Pressable> : null}
+            </View>
+            : <View style={styles.emptyState}>
+              <View style={styles.emptyCopy}>
+                <ThemedText type="smallBold">Aún no hay registros</ThemedText>
+                <ThemedText type="small" themeColor="textMuted">Las primeras visitas a cada página aparecerán aquí cuando leas.</ThemedText>
+              </View>
+              <View style={styles.emptyStickerSlot}>
+                <Image source={diarySticker} contentFit="contain" style={styles.emptySticker} accessible={false} />
+              </View>
+            </View>}
           </View>
-          <ThemedText type="small" themeColor="textSecondary">Páginas con primera visita</ThemedText>
-          <ReadingConstellation key={book.id} days={readingDays} viewportWidth={chartViewportWidth} />
         </View>
 
-        {hasActivity ? <View onLayout={recordSectionOffset('diario')} style={styles.section}>
-          <ThemedText type="subtitle">Diario de lectura</ThemedText>
-          {readingDays.length ? <View style={[styles.timeline, { borderLeftColor: theme.divider }]}>
-            {readingDays.slice(0, 8).map((day, index) => <Animated.View key={day.date} entering={reduceMotion ? undefined : FadeInUp.duration(260).delay(Math.min(index * 30, 150))} style={styles.timelineEntry}>
-              <View style={[styles.timelineDot, { backgroundColor: theme.accentSoft }]} />
-              <View style={styles.timelineCopy}><ThemedText type="smallBold">{new Date(`${day.date}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' })}</ThemedText><ThemedText type="small" themeColor="textMuted">{day.pages.length} {day.pages.length === 1 ? 'página con primera visita' : 'páginas con primera visita'} · última: {Math.max(...day.pages)}</ThemedText></View>
-            </Animated.View>)}
-          </View>
-          : <ThemedText type="small" themeColor="textMuted" style={styles.quietNote}>Tu recorrido aparecerá aquí cuando haya páginas visitadas guardadas. Todavía no hay suficientes registros.</ThemedText>}
-          {readingDays.length ? <ThemedText type="small" themeColor="textMuted">El historial actual guarda la primera visita de cada página; no incluye sesiones ni duración diaria.</ThemedText> : null}
-        </View> : null}
-
-        <View onLayout={recordSectionOffset('recuerdos')} style={styles.section}>
-          <ThemedText type="subtitle" accessibilityRole="header">{showFullCollection ? 'Recuerdos' : 'Fragmentos'}</ThemedText>
+        <View onLayout={recordSectionOffset('recuerdos')} style={[styles.section, styles.panel, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
+          <ThemedText type="subtitle" accessibilityRole="header">{showFullCollection && hasMemories ? 'Recuerdos' : 'Fragmentos'}</ThemedText>
           {hasMemories ? <View style={styles.memoryCounts}>
             {([
               ['Fragmento', 'Fragmentos', fragments.length, 'highlighter', 'ink_highlighter', theme.success],
@@ -364,8 +466,15 @@ function BookDetail() {
               </Pressable>
             </View>)}
           </View> : null}
-          {quotesLoading || highlightsLoading || notesLoading || bookmarksLoading ? <View style={styles.quotesLoading}><ActivityIndicator color={theme.accent} /></View> : null}
-          {!quotesLoading && !highlightsLoading && !notesLoading && !bookmarksLoading && !hasMemories ? <ThemedText type="small" themeColor="textMuted" style={styles.quietNote}>Tus fragmentos, ideas y páginas guardadas se reunirán aquí mientras lees.</ThemedText> : null}
+          {memoriesLoading ? <View style={styles.quotesLoading}><ActivityIndicator color={theme.accent} /></View> : null}
+          {!memoriesLoading && (!showFullCollection || !hasMemories) && !fragments.length && !quotesError && !highlightsError ? <View style={styles.fragmentInvitation}>
+            <ThemedText style={styles.memoryPreview} themeColor="accent">La próxima página puede tener algo que quieras guardar.</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              Guarda las frases que te acompañen, anota lo que te hagan pensar y marca las páginas a las que quieras volver.
+            </ThemedText>
+            {book.status === 'available' ? <Button title={book.readingState === 'pending' ? 'Comenzar a leer' : 'Volver al libro'}
+              size="small" variant="secondary" onPress={readBook} style={styles.fragmentInvitationAction} /> : null}
+          </View> : null}
           {(() => {
             const latest: Array<{ kind: MemoryKind; date: string; text: string; page: number | null; run?: () => void; remove: () => void; change?: () => void; legacyNote?: string | null; color?: string }> = [
               ...fragments.map((item) => item.source === 'pdf'
@@ -378,9 +487,6 @@ function BookDetail() {
             const latestFragment = filtered.find((item) => item.kind === 'Fragmento');
             const visible = showFullCollection ? filtered : latestFragment ? [latestFragment] : [];
             return <>
-              {!showFullCollection && !latestFragment && hasMemories ? <ThemedText type="small" themeColor="textMuted">
-                Selecciona un pasaje en el lector para guardar tu primer fragmento.
-              </ThemedText> : null}
               {visible.map((item, index) => <View key={`${item.kind}-${item.date}-${index}`} style={[styles.memoryEntry, { borderColor: theme.divider, backgroundColor: theme.backgroundSecondary }]}>
                 {item.kind === 'Fragmento' ? <View style={[styles.fragmentMark, { backgroundColor: item.color ?? theme.accentLavender }]} /> : null}
                 <Pressable accessibilityRole={item.run ? 'button' : undefined} onPress={item.run} disabled={!item.run} style={styles.memoryText}>
@@ -402,6 +508,8 @@ function BookDetail() {
           {[quotesError, highlightsError, notesError, bookmarksError].filter(Boolean).map((message, index) => <ThemedText key={index} type="small" themeColor="error" accessibilityRole="alert">{message}</ThemedText>)}
         </View>
         <BookReview key={book.id} book={book} />
+        {book.author?.trim() ? <RelatedAuthorBooks author={book.author.trim()} authorId={book.openLibraryAuthor ?? null}
+          title={book.title} workKey={book.openLibraryWork ?? null} language={book.language} /> : null}
       </View>
     </ScrollView> : <View style={styles.errorState}>
       <ThemedText type="subtitle">No encontramos este libro</ThemedText>
@@ -425,23 +533,35 @@ const styles = StyleSheet.create({
   contextNavItem: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: Spacing.one, borderBottomWidth: 2, borderBottomColor: 'transparent', paddingHorizontal: Spacing.one },
   scrollContent: { flexGrow: 1, paddingHorizontal: Spacing.four, paddingVertical: Spacing.five },
   content: { alignSelf: 'center', gap: Spacing.five },
-  summary: { gap: Spacing.four },
+  summary: { gap: Spacing.four, padding: Spacing.three, overflow: 'hidden' },
+  summaryArtwork: { opacity: 0.64, transformOrigin: 'left center', transform: [{ scale: 1.12 }] },
   summaryWide: { flexDirection: 'row', alignItems: 'center' },
-  hero: { minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: Spacing.four },
+  hero: { minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
   heroWide: { flex: 1 },
-  cover: { width: 124, minWidth: 124, alignSelf: 'flex-start', borderRadius: Radii.medium, flexShrink: 0 },
+  heroCompact: { flexDirection: 'column', alignItems: 'stretch' },
+  cover: { width: 146, alignSelf: 'center', borderRadius: Radii.medium, flexShrink: 0 },
+  coverCompact: { width: 130, alignSelf: 'flex-start' },
   heroCopy: { flex: 1, minWidth: 0, gap: Spacing.one },
+  heroCopyCompact: { flex: 0 },
   title: { fontFamily: Typography.literary.fontFamily, fontSize: 29, lineHeight: 34, marginTop: 1 },
   author: { fontSize: 17, lineHeight: 22 }, eyebrow: { letterSpacing: 1.5, fontSize: 10 },
   primaryActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two, marginTop: Spacing.two },
   panel: { padding: Spacing.three, borderRadius: Radii.large, borderWidth: Borders.subtle },
-  constellationCornerTop: { position: 'absolute', top: 4, right: 4, width: 132, aspectRatio: 1.5, opacity: 0.42 },
+  activityGroup: { gap: Spacing.three },
+  activityGroupWide: { flexDirection: 'row', alignItems: 'stretch' },
+  diaryWide: { flex: 1, minWidth: 0 },
+  emptyState: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, minHeight: 144 },
+  emptyCopy: { flex: 1, minWidth: 0, gap: Spacing.one },
+  emptyStickerSlot: { width: '46%', maxWidth: 184, alignSelf: 'stretch', flexShrink: 0 },
+  emptySticker: { position: 'absolute', top: '5%', bottom: '5%', left: 0, right: 0 },
+  fragmentInvitation: { gap: Spacing.two, paddingVertical: Spacing.two },
+  fragmentInvitationAction: { alignSelf: 'flex-start', marginTop: Spacing.one },
+  constellationCornerTop: { position: 'absolute', top: 4, right: 4, width: 132, aspectRatio: 1.5, opacity: 0.42, transform: [{ scaleX: -1 }] },
   constellationCornerBottom: { position: 'absolute', bottom: 4, left: 4, width: 100, aspectRatio: 1.5, opacity: 0.24, transform: [{ rotate: '180deg' }] },
   section: { gap: Spacing.two }, descriptionSection: { maxWidth: 760 }, description: { lineHeight: 25 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: Spacing.two },
   progressSection: { flexShrink: 1, gap: Spacing.three },
   progressWide: { width: '38%' },
-  candle: { width: 28, height: 28 },
   statsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: Spacing.three, columnGap: Spacing.two },
   stat: { flexGrow: 1, flexBasis: 132, gap: 2 },
   statValue: { fontFamily: Typography.literary.fontFamily, fontSize: 26, lineHeight: 32 },
@@ -449,9 +569,8 @@ const styles = StyleSheet.create({
   statTotal: { fontSize: 15, color: '#9B97AA' },
   progressTrack: { height: 5, borderRadius: Radii.small, overflow: 'hidden' }, progressFill: { height: '100%' },
   quietNote: { lineHeight: 22, maxWidth: 640 },
-  timeline: { borderLeftWidth: 1, marginLeft: 4, paddingLeft: Spacing.three, gap: Spacing.three },
-  timelineEntry: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.two, marginLeft: -21 },
-  timelineDot: { width: 7, height: 7, marginTop: 6 }, timelineCopy: { gap: 3 },
+  timelineEntry: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.two, paddingVertical: Spacing.two, borderBottomWidth: Borders.subtle },
+  timelineCopy: { flex: 1, gap: Spacing.one },
   memoryCounts: { flexDirection: 'row', alignItems: 'stretch', justifyContent: 'space-between', marginVertical: Spacing.one },
   memoryCountCell: { flex: 1, flexDirection: 'row', justifyContent: 'center' },
   memoryCountDivider: { width: 1, alignSelf: 'stretch', marginRight: Spacing.two },

@@ -97,6 +97,23 @@ export async function storeBookCover(sourceUri: string, fileName: string): Promi
   }
 }
 
+export async function downloadOpenLibraryCover(url: string): Promise<File> {
+  if (!/^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg\?default=false$/.test(url)) {
+    throw new Error('La dirección de la portada no es válida.');
+  }
+  const directory = coversDirectory();
+  if (!directory.exists) directory.create({ intermediates: true });
+  const file = new File(directory, `${createId()}.jpg`);
+  try {
+    await File.downloadFileAsync(url, file);
+    if (!file.exists || file.size <= 0) throw new Error('Empty cover');
+    return file;
+  } catch {
+    if (file.exists) file.delete();
+    throw new Error('No se pudo descargar la portada. Puedes volver a intentarlo o quitarla del formulario.');
+  }
+}
+
 async function hashFile(file: File) {
   return file.digest('SHA-256');
 }

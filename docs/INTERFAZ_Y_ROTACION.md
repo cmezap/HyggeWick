@@ -2,10 +2,22 @@
 
 ## Inicio y ficha
 
-- Inicio integra el borde curvo del hero con ondas violetas y luces mágicas. El estante de libros recientes admite botones y desplazamiento táctil. Las tarjetas inferiores comparten el ancho en horizontal y se apilan en vertical.
-- La ficha conserva el fondo oscuro y las portadas. El recorrido aparece junto a la portada cuando hay ancho suficiente. La constelación representa hasta 14 fechas con páginas de primera visita y permite consultar cada punto.
-- Fragmentos reúne los pasajes guardados desde el PDF y las frases anteriores. La ficha permite volver a la página de origen. Las notas y los marcadores siguen disponibles en Recuerdos.
-- La calificación y la reseña se guardan localmente por libro. El [esquema de persistencia](../src/features/library/PERSISTENCE.md) describe cómo se conservan los datos existentes.
+- Inicio integra el borde curvo del hero con ondas violetas y luces mágicas al 70 % de opacidad. El estante de libros recientes admite botones y desplazamiento táctil. **Ver biblioteca** y **Ver progreso** usan un fondo blanco cálido. La portada de **Tu próxima lectura** conserva las proporciones de las portadas del estante, con margen superior e inferior.
+- La ficha elige entre tres banners al abrirse y funde la ilustración con el fondo oscuro. **Tu recorrido** incluye una brújula dorada, el progreso y un botón para continuar en la página guardada. En tablet, la constelación y el diario se muestran lado a lado cuando hay espacio.
+- El diario vacío muestra a HyggeWick con una pluma mágica. Fragmentos reúne los pasajes del PDF y las frases anteriores. Cuando está vacío, invita a leer y guardar frases, notas y marcadores. Los pasajes con página guardada enlazan al lector.
+- **Tu reseña** muestra la calificación en un bloque compacto y permite desplegar el editor. Al guardar, un sello de lacre acompaña la confirmación. El [esquema de persistencia](../src/features/library/PERSISTENCE.md) describe los datos locales.
+
+## Constelación de lectura
+
+El eje izquierdo muestra las páginas visitadas por primera vez y el derecho el tiempo activo diario. Todas las sesiones de una fecha suman una sola estrella celeste. Al tocar una fecha se muestran sus totales. El gráfico incluye hasta 14 fechas con actividad y conserva el historial de páginas anterior al registro de sesiones.
+
+La animación empieza cuando el gráfico entra en el área visible. Las estrellas aparecen cronológicamente con un destello y las líneas avanzan entre fechas. La preferencia de movimiento reducido muestra el gráfico directamente. En el cliente de desarrollo, **Ver gráfico de ejemplo** y **Repetir animación** permiten probar el flujo con datos ficticios en memoria.
+
+## Metadatos de Open Library
+
+En **Editar libro → Buscar metadatos** se puede consultar por ISBN-10, ISBN-13, título, autor o una combinación de título y autor. Se elige un resultado y se revisa su vista previa. **Aplicar al formulario** permite editar los campos y elegir si se usa la portada. **Guardar cambios** conserva los metadatos y, si se eligió una portada, guarda una copia local.
+
+El editor carga los datos del libro identificado en la ruta. **Volver** y **Guardar cambios** llevan al resumen de ese libro. **Más del mismo autor** enlaza a ediciones en el idioma guardado en la ficha. Con el campo vacío, busca en español. Las consultas a Open Library requieren conexión y el lector y los metadatos guardados siguen disponibles localmente.
 
 ## Adaptación al girar
 
@@ -17,4 +29,4 @@ Los cambios de orientación o de navegación tienen un fundido de 140 ms con Rea
 
 Los cambios de interfaz, rotación y SQLite se cargan desde Metro en el Development Build existente. El icono adaptativo y el splash nativo definidos en `app.json` se verán en una futura compilación del APK. La pantalla de carga en JavaScript usa la ilustración de HyggeWick mientras se preparan las fuentes.
 
-Se verificaron TypeScript, `git diff --check`, la exportación local del bundle Android y el guardado de reseñas con una fila SQLite preexistente. Queda pendiente girar la tablet en ambas direcciones en Inicio, Biblioteca y el lector, y confirmar la posición dentro de una página con zoom.
+Se verificaron TypeScript, `git diff --check`, la exportación local de Android, el guardado de reseñas y las migraciones sobre una fila SQLite preexistente. Las pruebas con respuestas simuladas cubrieron la selección de resultados de Open Library y el filtro por idioma. Queda pendiente comprobar en la tablet el giro del lector, el inicio de la animación al desplazarse y el flujo de búsqueda y guardado de metadatos.

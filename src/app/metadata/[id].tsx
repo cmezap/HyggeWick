@@ -1,28 +1,36 @@
 import { useAppViewport } from '@/components/app-viewport';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
-import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, BackHandler, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
 import { ThemedText } from '@/components/themed-text';
+import { BookMetadataLookup } from '@/components/book-metadata-lookup';
 import { ThemedView } from '@/components/themed-view';
 import { Button, Surface } from '@/components/ui';
 import { useTheme } from '@/hooks/use-theme';
 import { getBookById, updateBookMetadata, type Book } from '@/features/library/book-repository';
-import { storeBookCover } from '@/features/library/document-storage';
+import { downloadOpenLibraryCover, storeBookCover } from '@/features/library/document-storage';
+import type { OpenLibraryMetadata } from '@/features/library/open-library';
 import { Borders, Layout, Radii, Spacing, Typography } from '@/theme';
 
-type Form = { title: string; author: string; description: string; genre: string; series: string; volumeNumber: string; language: string; coverPath: string | null; hideCoverDetails: boolean };
-const EMPTY_FORM: Form = { title: '', author: '', description: '', genre: '', series: '', volumeNumber: '', language: '', coverPath: null, hideCoverDetails: false };
+type Form = { title: string; author: string; description: string; genre: string; series: string; volumeNumber: string; language: string; coverPath: string | null; hideCoverDetails: boolean;
+  isbn: string | null; openLibraryAuthor: string | null; openLibraryWork: string | null; remoteCover: string | null };
+const EMPTY_FORM: Form = { title: '', author: '', description: '', genre: '', series: '', volumeNumber: '', language: '', coverPath: null, hideCoverDetails: false,
+  isbn: null, openLibraryAuthor: null, openLibraryWork: null, remoteCover: null };
 const optional = (value: string) => value.trim() || null;
 
 export default function MetadataEditorScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <MetadataEditor key={id} id={id} />;
+}
+
+function MetadataEditor({ id }: { id: string }) {
   const theme = useTheme();
   const router = useRouter();
   const navigation = useNavigation();
-  const { id } = useLocalSearchParams<{ id: string }>();
   const { width } = useAppViewport();
   const wide = width >= Layout.tabletBreakpoint;
   const [book, setBook] = useState<Book | null>(null);
@@ -32,35 +40,80 @@ export default function MetadataEditorScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const saveInFlight = useRef(false);
+  const allowLeave = useRef(false);
+  const visibleCover = form.remoteCover ?? form.coverPath;
   const dirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(initial), [form, initial]);
   const guardedNavigation = useMemo(() => navigation as unknown as {
     addListener: (event: 'beforeRemove', callback: (event: { preventDefault: () => void; data: { action: unknown } }) => void) => () => void;
     dispatch: (action: unknown) => void;
   }, [navigation]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     let active = true;
+    allowLeave.current = false;
+    setLoading(true);
+    setError(null);
+    setBook(null);
+    setForm(EMPTY_FORM);
+    setInitial(EMPTY_FORM);
     void getBookById(id).then((result) => {
       if (!active) return;
       if (!result) { setError('No se encontró este libro en la biblioteca.'); return; }
       setBook(result);
-      const value: Form = { title: result.title, author: result.author ?? '', description: result.description ?? '', genre: result.genre ?? '', series: result.series ?? '', volumeNumber: result.volumeNumber ?? '', language: result.language ?? '', coverPath: result.coverPath, hideCoverDetails: Boolean(result.hideCoverDetails) };
+      const value: Form = { ...EMPTY_FORM, title: result.title, author: result.author ?? '', description: result.description ?? '', genre: result.genre ?? '', series: result.series ?? '', volumeNumber: result.volumeNumber ?? '', language: result.language ?? '', coverPath: result.coverPath, hideCoverDetails: Boolean(result.hideCoverDetails),
+        isbn: result.isbn ?? null, openLibraryAuthor: result.openLibraryAuthor ?? null, openLibraryWork: result.openLibraryWork ?? null };
       setForm(value); setInitial(value);
-    }).catch(() => setError('No se pudieron cargar los metadatos del libro.')).finally(() => { if (active) setLoading(false); });
+    }).catch(() => { if (active) setError('No se pudieron cargar los metadatos del libro.'); })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [id]);
+  }, [id]));
 
-  const leave = useCallback(() => { router.back(); }, [router]);
+  const returnToBook = useCallback(() => {
+    allowLeave.current = true;
+    router.navigate({ pathname: '/book/[id]', params: { id } });
+  }, [id, router]);
+  const leave = useCallback(() => {
+    if (saveInFlight.current) return;
+    if (!dirty) { returnToBook(); return; }
+    Alert.alert('¿Descartar cambios?', 'Los cambios que no hayas guardado se perderán.', [
+      { text: 'Seguir editando', style: 'cancel' },
+      { text: 'Descartar', style: 'destructive', onPress: returnToBook },
+    ]);
+  }, [dirty, returnToBook]);
+
+  useFocusEffect(useCallback(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      leave();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [leave]));
   useEffect(() => guardedNavigation.addListener('beforeRemove', (event) => {
+    if (allowLeave.current) return;
+    if (saveInFlight.current) { event.preventDefault(); return; }
     if (!dirty) return;
     event.preventDefault();
     Alert.alert('¿Descartar cambios?', 'Los cambios que no hayas guardado se perderán.', [
       { text: 'Seguir editando', style: 'cancel' },
-      { text: 'Descartar', style: 'destructive', onPress: () => { setInitial(form); setTimeout(() => guardedNavigation.dispatch(event.data.action), 0); } },
+      { text: 'Descartar', style: 'destructive', onPress: () => { allowLeave.current = true; guardedNavigation.dispatch(event.data.action); } },
     ]);
-  }), [dirty, form, guardedNavigation]);
+  }), [dirty, guardedNavigation]);
 
-  const setField = <K extends keyof Form>(field: K, value: Form[K]) => setForm((current) => ({ ...current, [field]: value }));
+  const setField = <K extends keyof Form>(field: K, value: Form[K]) => setForm((current) => ({
+    ...current, [field]: value, openLibraryAuthor: field === 'author' && value !== current.author ? null : current.openLibraryAuthor,
+  }));
+
+  const applyMetadata = (metadata: OpenLibraryMetadata, useCover: boolean) => {
+    setError(null);
+    setForm((current) => ({
+      ...current, title: metadata.title, author: metadata.author || current.author,
+      description: metadata.description || current.description, genre: metadata.genre || current.genre,
+      language: metadata.language || current.language, isbn: metadata.isbn,
+      openLibraryAuthor: metadata.authorId, openLibraryWork: metadata.workKey,
+      remoteCover: useCover ? metadata.coverUrl : null,
+    }));
+  };
 
   const chooseCover = async () => {
     setError(null); setPicking(true);
@@ -70,17 +123,26 @@ export default function MetadataEditorScreen() {
       const asset = result.assets[0];
       if (!asset || (asset.mimeType && !asset.mimeType.startsWith('image/'))) { setError('Selecciona un archivo de imagen.'); return; }
       const coverPath = await storeBookCover(asset.uri, asset.name);
-      setField('coverPath', coverPath);
+      setForm((current) => ({ ...current, coverPath, remoteCover: null }));
     } catch (pickError) {
       setError(pickError instanceof Error ? pickError.message : 'No se pudo seleccionar la portada.');
     } finally { setPicking(false); }
   };
 
   const save = async () => {
+    if (saveInFlight.current || picking || loading || book?.id !== id) return;
     const title = form.title.trim();
     if (!title) { setError('El título es obligatorio.'); return; }
+    saveInFlight.current = true;
     setError(null); setSaving(true);
+    let downloaded: Awaited<ReturnType<typeof downloadOpenLibraryCover>> | undefined;
+    let saved = false;
     try {
+      if (form.remoteCover) {
+        try { downloaded = await downloadOpenLibraryCover(form.remoteCover); }
+        catch (coverError) { setError(coverError instanceof Error ? coverError.message : 'No se pudo descargar la portada.'); return; }
+      }
+      const coverPath = downloaded?.uri ?? form.coverPath;
       const updated = await updateBookMetadata(id, {
         title,
         author: optional(form.author),
@@ -89,21 +151,28 @@ export default function MetadataEditorScreen() {
         series: optional(form.series),
         volumeNumber: optional(form.volumeNumber),
         language: optional(form.language),
-        coverPath: form.coverPath,
-        hideCoverDetails: form.coverPath ? form.hideCoverDetails : false,
+        coverPath, isbn: form.isbn, openLibraryAuthor: form.openLibraryAuthor, openLibraryWork: form.openLibraryWork,
+        hideCoverDetails: coverPath ? form.hideCoverDetails : false,
       });
       if (!updated) { setError('No se encontró este libro en la biblioteca.'); return; }
-      const savedForm = { ...form, title };
+      saved = true;
+      const savedForm = { ...form, title, coverPath, remoteCover: null };
       setForm(savedForm); setInitial(savedForm);
-      router.back();
+      returnToBook();
     } catch { setError('No se pudieron guardar los cambios. Inténtalo de nuevo.'); }
-    finally { setSaving(false); }
+    finally {
+      if (!saved && downloaded) {
+        try { downloaded.delete(); } catch { /* The catalog never references this file. */ }
+      }
+      saveInFlight.current = false;
+      setSaving(false);
+    }
   };
 
   const field = (label: string, key: keyof Form, options: { multiline?: boolean; required?: boolean } = {}) => (
     <View style={styles.field} key={key}>
       <ThemedText type="smallBold">{label}{options.required ? ' *' : ''}</ThemedText>
-      <TextInput value={String(form[key] ?? '')} onChangeText={(value) => setField(key, value)} multiline={options.multiline}
+      <TextInput value={String(form[key] ?? '')} onChangeText={(value) => setField(key, value)} multiline={options.multiline} editable={!saving}
         textAlignVertical={options.multiline ? 'top' : 'center'} accessibilityLabel={label}
         placeholder={label} placeholderTextColor={theme.textMuted}
         style={[styles.input, options.multiline && styles.multiline, { color: theme.text, backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]} />
@@ -118,21 +187,23 @@ export default function MetadataEditorScreen() {
           <Button title="Volver" variant="ghost" onPress={leave} />
           <View style={styles.headingCopy}><ThemedText type="title">Editar libro</ThemedText><ThemedText themeColor="textSecondary">Actualiza la información de tu biblioteca.</ThemedText></View>
         </View>
-        {loading ? <View style={styles.loading}><ActivityIndicator color={theme.accent} /></View> : book ? <>
+        {loading ? <View style={styles.loading}><ActivityIndicator color={theme.accent} /></View> : book?.id === id ? <>
+          <BookMetadataLookup key={id} isbn={form.isbn} initialTitle={initial.title.replace(/\.pdf$/i, '')}
+            initialAuthor={initial.author} disabled={saving || picking} onApply={applyMetadata} />
           <Surface variant="subtle" style={styles.formCard}>
             <View style={[styles.formGrid, wide && styles.wideGrid]}>
               <View style={styles.coverColumn}>
                 <View style={[styles.coverPreview, { backgroundColor: theme.surfaceSelected, borderColor: theme.border }]}>
-                  {form.coverPath ? <Image source={{ uri: form.coverPath }} style={StyleSheet.absoluteFill} contentFit="cover" /> : <ThemedText themeColor="textMuted">Sin portada personalizada</ThemedText>}
+                  {visibleCover ? <Image source={{ uri: visibleCover }} style={StyleSheet.absoluteFill} contentFit="cover" /> : <ThemedText themeColor="textMuted">Sin portada personalizada</ThemedText>}
                 </View>
-                <Button title={picking ? 'Seleccionando…' : 'Elegir portada'} variant="secondary" loading={picking} onPress={() => void chooseCover()} />
-                {form.coverPath ? (
+                <Button title={picking ? 'Seleccionando…' : 'Elegir portada'} variant="secondary" loading={picking} disabled={saving} onPress={() => void chooseCover()} />
+                {visibleCover ? (
                   <>
                     <Pressable
                       accessibilityRole="checkbox"
                       accessibilityState={{ checked: form.hideCoverDetails }}
                       accessibilityLabel="Ocultar título y detalles sobre la portada"
-                      onPress={() => setField('hideCoverDetails', !form.hideCoverDetails)}
+                      disabled={saving} onPress={() => setField('hideCoverDetails', !form.hideCoverDetails)}
                       style={[
                         styles.checkboxRow,
                         { borderColor: form.hideCoverDetails ? theme.borderEmphasized : theme.border, backgroundColor: theme.surfaceSelected },
@@ -150,13 +221,16 @@ export default function MetadataEditorScreen() {
                         </ThemedText>
                       </View>
                     </Pressable>
-                    <Button title="Quitar portada" variant="ghost" onPress={() => { setField('coverPath', null); setField('hideCoverDetails', false); }} />
+                    <Button title={form.remoteCover ? 'Quitar portada de Open Library' : 'Quitar portada'} variant="ghost" disabled={saving}
+                      onPress={() => setForm((current) => ({ ...current, remoteCover: null, coverPath: current.remoteCover ? current.coverPath : null,
+                        hideCoverDetails: current.remoteCover && current.coverPath ? current.hideCoverDetails : false }))} />
                   </>
                 ) : null}
               </View>
               <View style={styles.fields}>
                 {field('Título', 'title', { required: true })}
                 {field('Autor', 'author')}
+                {form.isbn ? <ThemedText type="small" themeColor="textMuted">ISBN {form.isbn} · Open Library</ThemedText> : null}
                 {field('Descripción o sinopsis', 'description', { multiline: true })}
                 <View style={styles.twoFields}>{field('Género o categoría', 'genre')}{field('Idioma', 'language')}</View>
                 <View style={styles.twoFields}>{field('Serie', 'series')}{field('Número de volumen', 'volumeNumber')}</View>
@@ -165,7 +239,7 @@ export default function MetadataEditorScreen() {
             <ThemedText type="small" themeColor="textMuted">* Campo obligatorio</ThemedText>
           </Surface>
           {error ? <ThemedText themeColor="error" accessibilityRole="alert">{error}</ThemedText> : null}
-          <View style={styles.actions}><Button title="Cancelar" variant="secondary" onPress={leave} /><Button title="Guardar cambios" loading={saving} onPress={() => void save()} /></View>
+          <View style={styles.actions}><Button title="Cancelar" variant="secondary" disabled={saving} onPress={leave} /><Button title="Guardar cambios" loading={saving} disabled={picking} onPress={() => void save()} /></View>
         </> : error ? <ThemedText themeColor="error">{error}</ThemedText> : null}
       </View>
     </ScrollView>

@@ -14,7 +14,7 @@ import { ReaderSettings } from '@/components/reader-settings';
 import { ReaderPdfView, type PdfChapterItem, type ReaderLoadCompleteEvent, type ReaderSelectionEvent } from '@/components/reader-pdf-view';
 import { Button, IconButton } from '@/components/ui';
 import { useTheme } from '@/hooks/use-theme';
-import { addBookReadingTime, formatReadingTime, getBookById, updateLastOpenedAt, updateReadingProgress, type Book } from '@/features/library/book-repository';
+import { formatReadingTime, getBookById, saveBookReadingSession, updateLastOpenedAt, updateReadingProgress, type Book } from '@/features/library/book-repository';
 import { combineReadingFragments } from '@/features/library/fragment-repository';
 import { getFavoriteQuotes, type FavoriteQuote } from '@/features/library/quote-repository';
 import { getReadingBookmarkAtPage, getReadingBookmarks, saveReadingBookmark, type ReadingBookmark } from '@/features/library/bookmark-repository';
@@ -104,9 +104,13 @@ export default function ReaderScreen() {
   const [displayReadingSeconds, setDisplayReadingSeconds] = useState(0);
   const activeBookIdRef = useRef<string | null>(null);
   const sessionStartedAtRef = useRef<number | null>(null);
+  const readingSession = useRef<{ id: string; startedAt: number } | null>(null);
+  const pendingSessionSave = useRef<Promise<void>>(Promise.resolve());
+  const leavingReader = useRef(false);
   const baseReadingSecondsRef = useRef(0);
 
   useFocusEffect(useCallback(() => {
+    leavingReader.current = false;
     setScreenFocused(true);
     return () => setScreenFocused(false);
   }, []));
@@ -121,7 +125,8 @@ export default function ReaderScreen() {
   const flushReadingTime = useCallback(() => {
     const startedAt = sessionStartedAtRef.current;
     const activeId = activeBookIdRef.current;
-    if (!startedAt || !activeId) return;
+    const session = readingSession.current;
+    if (!startedAt || !activeId || !session) return pendingSessionSave.current;
     const now = Date.now();
     // Persist only elapsed foreground time; the interval and lifecycle cleanup
     // both call this so time is saved even when the reader is backgrounded.
@@ -130,8 +135,12 @@ export default function ReaderScreen() {
       sessionStartedAtRef.current = startedAt + delta * 1000;
       baseReadingSecondsRef.current += delta;
       setDisplayReadingSeconds(baseReadingSecondsRef.current);
-      void addBookReadingTime(activeId, delta);
+      const seconds = Math.floor((now - session.startedAt) / 1000);
+      pendingSessionSave.current = pendingSessionSave.current
+        .then(() => saveBookReadingSession(activeId, session.id, session.startedAt, seconds))
+        .catch((error) => { console.warn('Could not save reading session', error); });
     }
+    return pendingSessionSave.current;
   }, []);
 
   const isTimerRunning = loadState === 'ready' && Boolean(book?.id) && screenFocused && appActive;
@@ -143,7 +152,9 @@ export default function ReaderScreen() {
       return;
     }
     activeBookIdRef.current = book.id;
-    sessionStartedAtRef.current = Date.now();
+    const startedAt = Date.now();
+    readingSession.current = { id: `${startedAt}-${Math.random().toString(36).slice(2)}`, startedAt };
+    sessionStartedAtRef.current = startedAt;
     const flushInterval = setInterval(flushReadingTime, 15000);
     return () => {
       clearInterval(flushInterval);
@@ -188,10 +199,12 @@ export default function ReaderScreen() {
   };
 
   const returnToOrigin = useCallback(() => {
+    if (leavingReader.current) return;
+    leavingReader.current = true;
     flushPendingProgress();
-    flushReadingTime();
+    const saved = flushReadingTime();
     sessionStartedAtRef.current = null;
-    router.navigate(getReaderReturnHref(origin, id));
+    void saved.then(() => router.navigate(getReaderReturnHref(origin, id)));
   }, [flushPendingProgress, flushReadingTime, id, origin]);
 
   useFocusEffect(useCallback(() => {

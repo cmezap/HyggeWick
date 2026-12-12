@@ -133,6 +133,8 @@ export default function HomeScreen() {
   const showSuggestion = Boolean(suggestion) || (!loading && !loadError);
   const pairedEditorial = landscape && sideBySide && showSuggestion && showMemory;
   const editorialColumnWidth = (contentWidth - Spacing.four) / 2;
+  const suggestionPanelWidth = pairedEditorial ? editorialColumnWidth : contentWidth;
+  const suggestionCoverWidth = Math.min(shelfCardWidth, Math.max(1, suggestionPanelWidth - Spacing.four * 2 - Spacing.three - 116));
   const paper = Colors.light;
   const night = Colors.dark;
 
@@ -153,9 +155,7 @@ export default function HomeScreen() {
       <ThemedText accessibilityRole="header" type="subtitle">Tu próxima lectura</ThemedText>
       <ParchmentPanel style={styles.suggestionPanel}>
         {suggestion ? <View style={styles.recommendation}>
-          <View style={styles.suggestionCoverSlot}>
-            <BookCover book={suggestion} style={styles.suggestionCover} />
-          </View>
+          <BookCover book={suggestion} style={[styles.suggestionCover, { width: suggestionCoverWidth, height: suggestionCoverWidth * 1.5 }]} />
           <View style={[styles.readingCopy, styles.suggestionCopy]}>
             <ThemedText style={styles.editorialText}>{suggestion.title.replace(/\.pdf$/i, '')}</ThemedText>
             {suggestion.author ? <ThemedText type="small" themeColor="textSecondary">{suggestion.author}</ThemedText> : null}
@@ -282,7 +282,8 @@ export default function HomeScreen() {
                         </View>
                       ) : null}
                       <Link href="/library" asChild>
-                        <Button title="Ver biblioteca" variant="ghost" size="small" hitSlop={2} style={styles.compactAction} />
+                        <Button title="Ver biblioteca" variant="ghost" size="small" hitSlop={2}
+                          style={StyleSheet.flatten([styles.compactAction, { backgroundColor: paper.surfaceElevated }])} />
                       </Link>
                     </View>
                   </View>
@@ -320,7 +321,7 @@ export default function HomeScreen() {
           {!shelf.length && !loading && !loadError && books.length > 0 ? (
             <Link href="/library" asChild>
               <Button title="Ver biblioteca" variant="ghost" size="small" hitSlop={2}
-                style={StyleSheet.flatten([styles.action, styles.compactAction])} />
+                style={StyleSheet.flatten([styles.action, styles.compactAction, { backgroundColor: paper.surfaceElevated }])} />
             </Link>
           ) : null}
           {showMemory || showSuggestion ? (
@@ -389,7 +390,7 @@ const styles = StyleSheet.create({
   heroWaveWide: { height: 50 },
   heroWaveShadow: { opacity: 0.28, transform: [{ translateX: -5 }, { translateY: -10 }, { scaleX: 1.05 }] },
   heroWaveEdge: { opacity: 0.4, transform: [{ translateX: 4 }, { translateY: -5 }, { scaleX: 1.04 }] },
-  heroMagicLights: { position: 'absolute', right: 8, bottom: -8, width: '78%', maxWidth: 480, aspectRatio: 2172 / 370 },
+  heroMagicLights: { position: 'absolute', right: 8, bottom: -8, width: '78%', maxWidth: 480, aspectRatio: 2172 / 370, opacity: 0.7 },
   heroMagicLightsWide: { right: '3%', bottom: -24, width: '64%', maxWidth: 760 },
   heroContent: { width: '100%', maxWidth: homeMaxWidth, alignSelf: 'center', padding: Spacing.four },
   heroCopy: { gap: Spacing.four, width: '57%' },
@@ -413,8 +414,7 @@ const styles = StyleSheet.create({
   suggestionPanel: { paddingVertical: 0 },
   recommendation: { flexGrow: 1, minHeight: 164, flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
   emptyRecommendationArtwork: { width: '40%', maxWidth: 152, aspectRatio: 1, marginVertical: Spacing.two + Spacing.one },
-  suggestionCoverSlot: { width: '33%', alignSelf: 'stretch', justifyContent: 'center' },
-  suggestionCover: { width: '100%', maxWidth: 90, aspectRatio: 2 / 3 },
+  suggestionCover: { flexShrink: 0, marginVertical: Spacing.three },
   suggestionCopy: { paddingVertical: Spacing.two },
   recommendationActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   recommendationAction: { maxWidth: '100%', flexShrink: 0 },

@@ -1,4 +1,7 @@
 import * as SQLite from 'expo-sqlite';
+import { localDateKey } from '@/features/profile/reading-streak';
+
+export type BookReadingTimeDay = { date: string; seconds: number };
 
 export type BookStatus = 'available' | 'missing';
 export type ReadingState = 'pending' | 'reading' | 'finished';
@@ -25,6 +28,9 @@ export type Book = {
   volumeNumber: string | null;
   language: string | null;
   coverPath: string | null;
+  isbn?: string | null;
+  openLibraryAuthor?: string | null;
+  openLibraryWork?: string | null;
   hideCoverDetails?: boolean;
   readingTimeSeconds: number;
   rating?: number | null;
@@ -135,7 +141,7 @@ async function database() {
         await db.execAsync('ALTER TABLE books ADD COLUMN content_hash TEXT');
       }
       const existingColumns = new Set(columns.map((column) => column.name));
-      for (const name of ['description', 'genre', 'series', 'volume_number', 'language']) {
+      for (const name of ['description', 'genre', 'series', 'volume_number', 'language', 'isbn', 'open_library_author', 'open_library_work']) {
         if (!existingColumns.has(name)) await db.execAsync(`ALTER TABLE books ADD COLUMN ${name} TEXT`);
       }
       if (!existingColumns.has('hide_cover_details')) {
@@ -151,6 +157,25 @@ async function database() {
         await db.execAsync("ALTER TABLE books ADD COLUMN review TEXT NOT NULL DEFAULT ''");
       }
       await db.execAsync('CREATE UNIQUE INDEX IF NOT EXISTS books_content_hash_idx ON books(content_hash) WHERE content_hash IS NOT NULL');
+      await db.execAsync(`
+        CREATE TABLE IF NOT EXISTS book_reading_sessions (
+          id TEXT PRIMARY KEY NOT NULL,
+          book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+          session_date TEXT NOT NULL,
+          started_at INTEGER NOT NULL,
+          seconds INTEGER NOT NULL CHECK (seconds > 0)
+        );
+        CREATE INDEX IF NOT EXISTS book_reading_sessions_recent_idx
+          ON book_reading_sessions(book_id, started_at DESC);
+        CREATE TRIGGER IF NOT EXISTS book_session_insert_total AFTER INSERT ON book_reading_sessions
+        BEGIN
+          UPDATE books SET reading_time_seconds = reading_time_seconds + NEW.seconds WHERE id = NEW.book_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS book_session_update_total AFTER UPDATE OF seconds ON book_reading_sessions
+        BEGIN
+          UPDATE books SET reading_time_seconds = reading_time_seconds + NEW.seconds - OLD.seconds WHERE id = NEW.book_id;
+        END;
+      `);
       return db;
     })().catch((error) => {
       databasePromise = undefined;
@@ -174,6 +199,9 @@ function fromRow(row: Record<string, unknown>): Book {
     series: row.series == null ? null : String(row.series), volumeNumber: row.volume_number == null ? null : String(row.volume_number),
     language: row.language == null ? null : String(row.language),
     coverPath: row.cover_path == null ? null : String(row.cover_path),
+    isbn: row.isbn == null ? null : String(row.isbn),
+    openLibraryAuthor: row.open_library_author == null ? null : String(row.open_library_author),
+    openLibraryWork: row.open_library_work == null ? null : String(row.open_library_work),
     hideCoverDetails: Number(row.hide_cover_details) === 1,
     readingTimeSeconds: row.reading_time_seconds == null ? 0 : Math.max(0, Number(row.reading_time_seconds)),
     rating: row.rating == null ? null : Number(row.rating),
@@ -240,13 +268,14 @@ export async function updateBookContentHash(id: string, hash: string): Promise<v
   await db.runAsync('UPDATE books SET content_hash = ?, updated_at = ? WHERE id = ? AND content_hash IS NULL', hash, new Date().toISOString(), id);
 }
 
-export async function updateBookMetadata(id: string, changes: Partial<Pick<Book, 'title' | 'author' | 'description' | 'genre' | 'series' | 'volumeNumber' | 'language' | 'coverPath' | 'hideCoverDetails' | 'isFavorite' | 'status'>>): Promise<Book | null> {
+export async function updateBookMetadata(id: string, changes: Partial<Pick<Book, 'title' | 'author' | 'description' | 'genre' | 'series' | 'volumeNumber' | 'language' | 'coverPath' | 'hideCoverDetails' | 'isFavorite' | 'status' | 'isbn' | 'openLibraryAuthor' | 'openLibraryWork'>>): Promise<Book | null> {
   const current = await getBookById(id);
   if (!current) return null;
   const next = { ...current, ...changes, updatedAt: new Date().toISOString() };
   const db = await database();
-  await db.runAsync('UPDATE books SET title=?, author=?, description=?, genre=?, series=?, volume_number=?, language=?, cover_path=?, hide_cover_details=?, is_favorite=?, status=?, updated_at=? WHERE id=?',
-    next.title, next.author, next.description, next.genre, next.series, next.volumeNumber, next.language, next.coverPath, next.hideCoverDetails ? 1 : 0, next.isFavorite ? 1 : 0, next.status, next.updatedAt, id);
+  const result = await db.runAsync('UPDATE books SET title=?, author=?, description=?, genre=?, series=?, volume_number=?, language=?, cover_path=?, hide_cover_details=?, is_favorite=?, status=?, isbn=?, open_library_author=?, open_library_work=?, updated_at=? WHERE id=?',
+    next.title, next.author, next.description, next.genre, next.series, next.volumeNumber, next.language, next.coverPath, next.hideCoverDetails ? 1 : 0, next.isFavorite ? 1 : 0, next.status, next.isbn ?? null, next.openLibraryAuthor ?? null, next.openLibraryWork ?? null, next.updatedAt, id);
+  if (!result.changes) return null;
   return next;
 }
 
@@ -278,14 +307,23 @@ export async function updateLastOpenedAt(id: string, date = new Date().toISOStri
   await db.runAsync('UPDATE books SET last_opened_at=?, updated_at=? WHERE id=?', date, date, id);
 }
 
-/** Adds elapsed active reading seconds to a book's persisted total. */
-export async function addBookReadingTime(id: string, seconds: number): Promise<void> {
-  const delta = Math.floor(seconds);
-  if (delta <= 0) return;
+export async function saveBookReadingSession(bookId: string, id: string, startedAt: number, seconds: number): Promise<void> {
+  if (seconds <= 0) return;
   const db = await database();
   await db.runAsync(
-    'UPDATE books SET reading_time_seconds = COALESCE(reading_time_seconds, 0) + ?, updated_at = ? WHERE id = ?',
-    delta, new Date().toISOString(), id,
+    `INSERT INTO book_reading_sessions (id, book_id, session_date, started_at, seconds)
+     VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET seconds = excluded.seconds
+     WHERE excluded.seconds > book_reading_sessions.seconds`,
+    id, bookId, localDateKey(new Date(startedAt)), startedAt, seconds,
+  );
+}
+
+export async function getBookReadingTimeByDay(bookId: string): Promise<BookReadingTimeDay[]> {
+  const db = await database();
+  return db.getAllAsync<BookReadingTimeDay>(
+    `SELECT session_date AS date, SUM(seconds) AS seconds
+     FROM book_reading_sessions WHERE book_id = ?
+     GROUP BY session_date ORDER BY session_date DESC LIMIT 14`, bookId,
   );
 }
 
