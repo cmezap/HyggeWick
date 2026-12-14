@@ -1,7 +1,5 @@
 import { useRef, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
-import { SymbolView } from 'expo-symbols';
-import { Image } from 'expo-image';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, IconButton } from '@/components/ui';
@@ -48,8 +46,9 @@ export function BookReview({ book }: { book: Book }) {
             accessibilityLabel={`Calificar con ${value} ${value === 1 ? 'estrella' : 'estrellas'}`}
             accessibilityState={{ selected: rating === value }} disabled={saving}
             onPress={() => { setRating(rating === value ? null : value); setMessage(null); setExpanded(true); }}
-            icon={<SymbolView name={{ ios: filled ? 'star.fill' : 'star', android: filled ? 'star' : 'star_border', web: filled ? 'star' : 'star_border' }}
-              size={25} tintColor={filled ? theme.accent : theme.textMuted} />} />;
+            icon={<ThemedText accessible={false} style={[styles.star, { color: filled ? theme.accent : theme.textMuted }]}>
+              {filled ? '★' : '☆'}
+            </ThemedText>} />;
         })}
       </View>
       <Button title={expanded ? 'Ocultar reseña' : saved.review ? 'Editar reseña' : 'Escribir reseña'}
@@ -62,12 +61,8 @@ export function BookReview({ book }: { book: Book }) {
         placeholder="¿Qué te pareció el libro?" placeholderTextColor={theme.textMuted}
         style={[styles.input, { color: theme.text, borderColor: theme.border, backgroundColor: theme.backgroundSecondary }]} />
       <View style={styles.actions}>
-        {message ? <View style={styles.feedback}>
-          {!message.failed ? <Image source={require('../../assets/images/hyggewick-wax-seal-star.png')}
-            contentFit="contain" style={styles.seal} accessible={false} /> : null}
-          <ThemedText type="small" accessibilityLiveRegion="polite"
-            themeColor={message.failed ? 'error' : 'success'}>{message.text}</ThemedText>
-        </View> : null}
+        {message ? <ThemedText type="small" accessibilityLiveRegion="polite"
+          themeColor={message.failed ? 'error' : 'success'}>{message.text}</ThemedText> : null}
         <Button title={saving ? 'Guardando…' : 'Guardar reseña'} variant="secondary" disabled={!dirty || saving} onPress={() => void save()} />
       </View>
     </> : null}
@@ -80,6 +75,5 @@ const styles = StyleSheet.create({
   rating: { flexDirection: 'row', flexWrap: 'wrap' },
   input: { ...Typography.body, minHeight: 112, borderRadius: Radii.medium, borderWidth: Borders.subtle, padding: Spacing.three, textAlignVertical: 'top' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: Spacing.two },
-  feedback: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  seal: { width: 26, height: 26 },
+  star: { fontSize: 26, lineHeight: 32 },
 });

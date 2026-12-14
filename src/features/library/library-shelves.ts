@@ -1,0 +1,82 @@
+import type { Book, BookCategory, ReadingState } from './book-repository';
+
+const magicalShelfDecorationIds = [
+  'fantasma-lector', 'hyggewick-lector', 'dragon-dormilon', 'maceta-bioluminiscente', 'farol-de-estrellas',
+] as const;
+
+export const selectableShelfDecorationIds = [
+  ...magicalShelfDecorationIds,
+  'brass-telescope', 'terrestrial-globe', 'blue-hydrangeas', 'amber-hourglass',
+] as const;
+
+export const shelfDecorationIds = [
+  'brass-telescope', 'terrestrial-globe', 'ceramic-cat', 'blue-hydrangeas',
+  'amber-hourglass', 'desert-succulent', 'vintage-camera', 'mini-gramophone',
+  ...magicalShelfDecorationIds,
+] as const;
+export type ShelfDecorationId = (typeof shelfDecorationIds)[number];
+export const cabinetDecorationIds = ['bluebell-vines'] as const;
+export type CabinetDecorationId = (typeof cabinetDecorationIds)[number];
+export type ShelfGrouping = 'category' | 'reading-state';
+export type ShelfPresentation = 'spine' | 'cover' | 'stack';
+export type ShelfKey = `category:${number}` | 'uncategorized' | `reading-state:${ReadingState}`;
+export type ShelfDecorations = Partial<Record<ShelfKey, ShelfDecorationId[]>>;
+export type ShelfItemKey = `book:${string}` | `decor:${ShelfDecorationId}`;
+export type ShelfOrders = Partial<Record<ShelfKey, ShelfItemKey[]>>;
+export type LibraryShelf = { key: ShelfKey; name: string; books: Book[] };
+export type ShelfItem =
+  | { kind: 'book'; key: `book:${string}`; book: Book }
+  | { kind: 'decoration'; key: `decor:${ShelfDecorationId}`; id: ShelfDecorationId };
+
+export function getShelfItems(
+  books: readonly Book[],
+  decorations: readonly ShelfDecorationId[],
+  order?: readonly ShelfItemKey[],
+): ShelfItem[] {
+  const volumes = books.map((book): ShelfItem => ({ kind: 'book', key: `book:${book.id}`, book }));
+  const ornaments = decorations.map((id): ShelfItem => ({ kind: 'decoration', key: `decor:${id}`, id }));
+  const entries = [...volumes.slice(0, 2), ...ornaments.slice(0, 1), ...volumes.slice(2), ...ornaments.slice(1)];
+  if (!order) return entries;
+
+  const remaining = new Map(entries.map((item) => [item.key, item]));
+  const ordered: ShelfItem[] = [];
+  for (const key of order) {
+    const item = remaining.get(key);
+    if (!item) continue;
+    ordered.push(item);
+    remaining.delete(key);
+  }
+  return [...ordered, ...remaining.values()];
+}
+
+export function getLibraryShelves(
+  books: readonly Book[],
+  categories: readonly BookCategory[],
+  grouping: ShelfGrouping = 'category',
+): LibraryShelf[] {
+  if (grouping === 'reading-state') {
+    const pending: LibraryShelf = { key: 'reading-state:pending', name: 'Pendientes', books: [] };
+    const reading: LibraryShelf = { key: 'reading-state:reading', name: 'En lectura', books: [] };
+    const finished: LibraryShelf = { key: 'reading-state:finished', name: 'Terminados', books: [] };
+    const byState = { pending, reading, finished };
+    for (const book of books) byState[book.readingState].books.push(book);
+    return [pending, reading, finished].filter((shelf) => shelf.books.length > 0);
+  }
+
+  const names = new Map(categories.map(({ id, name }) => [id, name]));
+  const shelves = new Map<ShelfKey, LibraryShelf>();
+  for (const book of books) {
+    const key = book.categoryId === null ? 'uncategorized' : `category:${book.categoryId}` as const;
+    const existing = shelves.get(key);
+    if (existing) {
+      existing.books.push(book);
+    } else {
+      const name = book.categoryId === null ? 'Sin categoría' : names.get(book.categoryId) ?? 'Categoría';
+      shelves.set(key, { key, name, books: [book] });
+    }
+  }
+  return [...shelves.values()].sort((a, b) =>
+    Number(a.key === 'uncategorized') - Number(b.key === 'uncategorized') || a.name.localeCompare(b.name, 'es'),
+  );
+}
+

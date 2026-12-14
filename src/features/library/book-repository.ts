@@ -1,10 +1,29 @@
 import * as SQLite from 'expo-sqlite';
 import { localDateKey } from '@/features/profile/reading-streak';
+import {
+  cabinetDecorationIds, shelfDecorationIds, type CabinetDecorationId, type ShelfDecorationId, type ShelfDecorations,
+  type ShelfGrouping, type ShelfItemKey, type ShelfKey, type ShelfOrders, type ShelfPresentation,
+} from './library-shelves';
+import { parseShelfLayout, type ShelfLayout } from './shelf-layout';
 
 export type BookReadingTimeDay = { date: string; seconds: number };
 
 export type BookStatus = 'available' | 'missing';
 export type ReadingState = 'pending' | 'reading' | 'finished';
+export type BookCategory = { id: number; name: string };
+export const MAX_BOOK_CATEGORY_NAME_LENGTH = 60;
+
+export type LibraryViewPreferences = {
+  viewMode: 'grid' | 'shelves';
+  shelfGrouping: ShelfGrouping;
+  cabinetDecorations: readonly CabinetDecorationId[];
+};
+export const DEFAULT_LIBRARY_VIEW_PREFERENCES: LibraryViewPreferences = {
+  viewMode: 'grid',
+  shelfGrouping: 'category',
+  cabinetDecorations: [],
+};
+
 export type Book = {
   id: string;
   title: string;
@@ -20,6 +39,8 @@ export type Book = {
   readingProgress: number;
   readingState: ReadingState;
   isFavorite: boolean;
+  categoryId: number | null;
+  shelfPresentation: ShelfPresentation | null;
   status: BookStatus;
   author: string | null;
   description: string | null;
@@ -99,6 +120,7 @@ type LegacyDocument = {
 const DATABASE_NAME = 'hyggewick.db';
 const CATALOG_MIGRATION = 'legacy_documents_json_v1';
 let databasePromise: Promise<SQLite.SQLiteDatabase> | undefined;
+let libraryViewWrite = Promise.resolve();
 
 async function database() {
   if (!databasePromise) {
@@ -106,6 +128,29 @@ async function database() {
       const db = await SQLite.openDatabaseAsync(DATABASE_NAME);
       await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
       await db.execAsync(`
+        CREATE TABLE IF NOT EXISTS book_categories (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          name_key TEXT NOT NULL UNIQUE
+        );
+        CREATE TABLE IF NOT EXISTS library_shelf_decorations (
+          shelf_key TEXT PRIMARY KEY NOT NULL,
+          decorations_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS library_shelf_orders (
+          shelf_key TEXT PRIMARY KEY NOT NULL,
+          item_order_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS library_shelf_layouts (
+          shelf_key TEXT PRIMARY KEY NOT NULL,
+          layout_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS library_view_preferences (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          view_mode TEXT NOT NULL CHECK (view_mode IN ('grid', 'shelves')),
+          shelf_grouping TEXT NOT NULL CHECK (shelf_grouping IN ('category', 'reading-state')),
+          cabinet_decorations_json TEXT NOT NULL DEFAULT '[]'
+        );
         CREATE TABLE IF NOT EXISTS books (
           id TEXT PRIMARY KEY NOT NULL,
           title TEXT NOT NULL,
@@ -119,7 +164,10 @@ async function database() {
           current_page INTEGER NOT NULL DEFAULT 1 CHECK (current_page >= 1),
           total_pages INTEGER CHECK (total_pages IS NULL OR total_pages >= 1),
           reading_progress REAL NOT NULL DEFAULT 0 CHECK (reading_progress >= 0 AND reading_progress <= 1),
+          reading_state_override TEXT CHECK (reading_state_override IN ('pending', 'reading', 'finished')),
           is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1)),
+          category_id INTEGER REFERENCES book_categories(id) ON DELETE SET NULL,
+          shelf_presentation TEXT CHECK (shelf_presentation IN ('spine', 'cover', 'stack')),
           status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('available', 'missing')),
           author TEXT,
           description TEXT,
@@ -136,11 +184,21 @@ async function database() {
           completed_at TEXT NOT NULL
         );
       `);
+      const viewColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(library_view_preferences)');
+      if (!viewColumns.some(({ name }) => name === 'cabinet_decorations_json')) {
+        await db.execAsync("ALTER TABLE library_view_preferences ADD COLUMN cabinet_decorations_json TEXT NOT NULL DEFAULT '[]'");
+      }
       const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(books)');
       if (!columns.some((column) => column.name === 'content_hash')) {
         await db.execAsync('ALTER TABLE books ADD COLUMN content_hash TEXT');
       }
       const existingColumns = new Set(columns.map((column) => column.name));
+      if (!existingColumns.has('category_id')) {
+        await db.execAsync('ALTER TABLE books ADD COLUMN category_id INTEGER REFERENCES book_categories(id) ON DELETE SET NULL');
+      }
+      if (!existingColumns.has('shelf_presentation')) {
+        await db.execAsync("ALTER TABLE books ADD COLUMN shelf_presentation TEXT CHECK (shelf_presentation IN ('spine', 'cover', 'stack'))");
+      }
       for (const name of ['description', 'genre', 'series', 'volume_number', 'language', 'isbn', 'open_library_author', 'open_library_work']) {
         if (!existingColumns.has(name)) await db.execAsync(`ALTER TABLE books ADD COLUMN ${name} TEXT`);
       }
@@ -150,6 +208,9 @@ async function database() {
       if (!existingColumns.has('reading_time_seconds')) {
         await db.execAsync('ALTER TABLE books ADD COLUMN reading_time_seconds INTEGER NOT NULL DEFAULT 0');
       }
+      if (!existingColumns.has('reading_state_override')) {
+        await db.execAsync("ALTER TABLE books ADD COLUMN reading_state_override TEXT CHECK (reading_state_override IN ('pending', 'reading', 'finished'))");
+      }
       if (!existingColumns.has('rating')) {
         await db.execAsync('ALTER TABLE books ADD COLUMN rating INTEGER CHECK (rating BETWEEN 1 AND 5)');
       }
@@ -158,6 +219,7 @@ async function database() {
       }
       await db.execAsync('CREATE UNIQUE INDEX IF NOT EXISTS books_content_hash_idx ON books(content_hash) WHERE content_hash IS NOT NULL');
       await db.execAsync(`
+        CREATE INDEX IF NOT EXISTS books_category_idx ON books(category_id);
         CREATE TABLE IF NOT EXISTS book_reading_sessions (
           id TEXT PRIMARY KEY NOT NULL,
           book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
@@ -186,14 +248,20 @@ async function database() {
 }
 
 function fromRow(row: Record<string, unknown>): Book {
+  const manualState = row.reading_state_override;
+  const presentation = row.shelf_presentation;
+  const automaticState = Number(row.total_pages) > 0 && Number(row.current_page) >= Number(row.total_pages)
+    ? 'finished' : row.last_opened_at != null || Number(row.current_page) > 1 ? 'reading' : 'pending';
   return {
     id: String(row.id), title: String(row.title), originalFileName: String(row.original_file_name),
     filePath: String(row.file_path), fileSize: Number(row.file_size), contentHash: row.content_hash == null ? null : String(row.content_hash), fileType: 'pdf',
     dateAdded: String(row.date_added), lastOpenedAt: row.last_opened_at == null ? null : String(row.last_opened_at),
     currentPage: Number(row.current_page), totalPages: row.total_pages == null ? null : Number(row.total_pages),
     readingProgress: Number(row.reading_progress),
-    readingState: Number(row.total_pages) > 0 && Number(row.current_page) >= Number(row.total_pages) ? 'finished' : row.last_opened_at != null || Number(row.current_page) > 1 ? 'reading' : 'pending',
+    readingState: manualState === 'pending' || manualState === 'reading' || manualState === 'finished' ? manualState : automaticState,
     isFavorite: Number(row.is_favorite) === 1,
+    categoryId: row.category_id == null ? null : Number(row.category_id),
+    shelfPresentation: presentation === 'spine' || presentation === 'cover' || presentation === 'stack' ? presentation : null,
     status: row.status === 'missing' ? 'missing' : 'available', author: row.author == null ? null : String(row.author),
     description: row.description == null ? null : String(row.description), genre: row.genre == null ? null : String(row.genre),
     series: row.series == null ? null : String(row.series), volumeNumber: row.volume_number == null ? null : String(row.volume_number),
@@ -213,18 +281,144 @@ function fromRow(row: Record<string, unknown>): Book {
 function values(book: Book) {
   return [book.id, book.title, book.originalFileName, book.filePath, book.fileSize, book.contentHash, book.fileType,
     book.dateAdded, book.lastOpenedAt, book.currentPage, book.totalPages, book.readingProgress,
-    book.isFavorite ? 1 : 0, book.status, book.author, book.description, book.genre, book.series, book.volumeNumber, book.language, book.coverPath, book.updatedAt] as const;
+    book.isFavorite ? 1 : 0, book.categoryId, book.shelfPresentation, book.status, book.author, book.description, book.genre, book.series, book.volumeNumber, book.language, book.coverPath, book.updatedAt] as const;
 }
 
 const INSERT_SQL = `INSERT OR IGNORE INTO books
-  (id,title,original_file_name,file_path,file_size,content_hash,file_type,date_added,last_opened_at,current_page,total_pages,reading_progress,is_favorite,status,author,description,genre,series,volume_number,language,cover_path,updated_at)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
+  (id,title,original_file_name,file_path,file_size,content_hash,file_type,date_added,last_opened_at,current_page,total_pages,reading_progress,is_favorite,category_id,shelf_presentation,status,author,description,genre,series,volume_number,language,cover_path,updated_at)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
 
 export async function getAllBooks(): Promise<Book[]> {
   const db = await database();
   const rows = await db.getAllAsync<Record<string, unknown>>('SELECT * FROM books ORDER BY date_added DESC, id');
   return rows.map(fromRow);
 }
+
+export async function getBookCategories(): Promise<BookCategory[]> {
+  const db = await database();
+  const categories = await db.getAllAsync<BookCategory>('SELECT id, name FROM book_categories');
+  return categories.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+}
+
+export async function getLibraryViewPreferences(): Promise<LibraryViewPreferences> {
+  await libraryViewWrite;
+  const db = await database();
+  const preferences = await db.getFirstAsync<Omit<LibraryViewPreferences, 'cabinetDecorations'> & { cabinetDecorationsJson: string }>(
+    `SELECT view_mode AS viewMode, shelf_grouping AS shelfGrouping, cabinet_decorations_json AS cabinetDecorationsJson
+     FROM library_view_preferences WHERE id = 1`,
+  );
+  if (!preferences) return DEFAULT_LIBRARY_VIEW_PREFERENCES;
+  const { viewMode, shelfGrouping, cabinetDecorationsJson } = preferences;
+  let cabinetDecorations: CabinetDecorationId[] = [];
+  try {
+    const values: unknown = JSON.parse(cabinetDecorationsJson);
+    if (Array.isArray(values)) cabinetDecorations = cabinetDecorationIds.filter((id) => values.includes(id));
+  } catch {
+    // Keep the saved view when the cabinet decorations are unreadable.
+  }
+  return { viewMode, shelfGrouping, cabinetDecorations };
+}
+
+export function saveLibraryViewPreferences({ viewMode, shelfGrouping, cabinetDecorations }: Partial<LibraryViewPreferences>): Promise<void> {
+  const write = libraryViewWrite.then(async () => {
+    const db = await database();
+    await db.runAsync(
+      `INSERT INTO library_view_preferences (id, view_mode, shelf_grouping, cabinet_decorations_json) VALUES (1, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         view_mode = COALESCE(?, view_mode),
+         shelf_grouping = COALESCE(?, shelf_grouping),
+         cabinet_decorations_json = COALESCE(?, cabinet_decorations_json)`,
+      viewMode ?? DEFAULT_LIBRARY_VIEW_PREFERENCES.viewMode,
+      shelfGrouping ?? DEFAULT_LIBRARY_VIEW_PREFERENCES.shelfGrouping,
+      JSON.stringify(cabinetDecorations ?? DEFAULT_LIBRARY_VIEW_PREFERENCES.cabinetDecorations),
+      viewMode ?? null,
+      shelfGrouping ?? null,
+      cabinetDecorations ? JSON.stringify(cabinetDecorations) : null,
+    );
+  });
+  libraryViewWrite = write.catch(() => {});
+  return write;
+}
+
+function readShelfDecorationIds(json: string): ShelfDecorationId[] {
+  try {
+    const values: unknown = JSON.parse(json);
+    return Array.isArray(values) ? shelfDecorationIds.filter((id) => values.includes(id)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getLibraryShelfDecorations(): Promise<ShelfDecorations> {
+  const db = await database();
+  const rows = await db.getAllAsync<{ shelf_key: ShelfKey; decorations_json: string }>(
+    'SELECT shelf_key, decorations_json FROM library_shelf_decorations',
+  );
+  return Object.fromEntries(rows.map(({ shelf_key, decorations_json }) => [shelf_key, readShelfDecorationIds(decorations_json)]));
+}
+
+export async function getLibraryShelfOrders(): Promise<ShelfOrders> {
+  const db = await database();
+  const rows = await db.getAllAsync<{ shelf_key: ShelfKey; item_order_json: string }>(
+    'SELECT shelf_key, item_order_json FROM library_shelf_orders',
+  );
+  return Object.fromEntries(rows.flatMap(({ shelf_key, item_order_json }) => {
+    try {
+      const items: unknown = JSON.parse(item_order_json);
+      if (!Array.isArray(items)) return [];
+      const order = items.filter((item: unknown): item is ShelfItemKey =>
+        typeof item === 'string' && (item.startsWith('book:') || shelfDecorationIds.some((id) => item === `decor:${id}`)),
+      );
+      return [[shelf_key, order]];
+    } catch {
+      return [];
+    }
+  }));
+}
+
+export async function getLibraryShelfLayouts(): Promise<Partial<Record<ShelfKey, ShelfLayout>>> {
+  const db = await database();
+  const rows = await db.getAllAsync<{ shelf_key: ShelfKey; layout_json: string }>(
+    'SELECT shelf_key, layout_json FROM library_shelf_layouts',
+  );
+  const layouts: Partial<Record<ShelfKey, ShelfLayout>> = {};
+  for (const { shelf_key, layout_json } of rows) {
+    try {
+      const layout = parseShelfLayout(JSON.parse(layout_json));
+      if (layout) layouts[shelf_key] = layout;
+    } catch {
+      // Skip an unreadable row and use the default layout for that shelf.
+    }
+  }
+  return layouts;
+}
+
+export async function saveLibraryShelfLayout(shelf: ShelfKey, layout: ShelfLayout): Promise<void> {
+  const db = await database();
+  await db.runAsync(
+    `INSERT INTO library_shelf_layouts (shelf_key, layout_json) VALUES (?, ?)
+     ON CONFLICT(shelf_key) DO UPDATE SET layout_json = excluded.layout_json`,
+    shelf, JSON.stringify(layout),
+  );
+}
+
+
+export async function createBookCategory(input: string): Promise<BookCategory | null> {
+  const name = input.trim().replace(/\s+/g, ' ').normalize('NFC');
+  if (!name || name.length > MAX_BOOK_CATEGORY_NAME_LENGTH) throw new Error('Nombre de categoría no válido.');
+  const db = await database();
+  return db.getFirstAsync<BookCategory>(
+    'INSERT INTO book_categories (name, name_key) VALUES (?, ?) ON CONFLICT(name_key) DO NOTHING RETURNING id, name',
+    name, name.toLocaleLowerCase('es'),
+  );
+}
+
+export async function setBookCategory(id: string, categoryId: number | null): Promise<void> {
+  const db = await database();
+  const result = await db.runAsync('UPDATE books SET category_id = ? WHERE id = ?', categoryId, id);
+  if (!result.changes) throw new Error('No se encontró el libro.');
+}
+
 
 export async function getBookById(id: string): Promise<Book | null> {
   const db = await database();
@@ -241,7 +435,7 @@ export async function saveBookReview(id: string, rating: number | null, review: 
 export async function insertBook(input: NewBook): Promise<Book> {
   const now = new Date().toISOString();
   const book: Book = {
-    lastOpenedAt: null, currentPage: 1, totalPages: null, readingProgress: 0, readingState: 'pending', isFavorite: false,
+    lastOpenedAt: null, currentPage: 1, totalPages: null, readingProgress: 0, readingState: 'pending', isFavorite: false, categoryId: null, shelfPresentation: null,
     status: 'available', author: null, description: null, genre: null, series: null, volumeNumber: null, language: null, coverPath: null, contentHash: null, readingTimeSeconds: 0, ...input, fileType: 'pdf', updatedAt: input.updatedAt ?? now,
   };
   const db = await database();
@@ -298,6 +492,13 @@ export async function updateCurrentPage(id: string, page: number): Promise<void>
   if (book) await updateReadingProgress(id, page, book.totalPages);
 }
 
+export async function setBookReadingState(id: string, state: ReadingState): Promise<void> {
+  const db = await database();
+  const result = await db.runAsync('UPDATE books SET reading_state_override = ?, updated_at = ? WHERE id = ?',
+    state, new Date().toISOString(), id);
+  if (!result.changes) throw new Error('No se encontró el libro.');
+}
+
 export async function setBookFavorite(id: string, isFavorite: boolean): Promise<void> {
   await updateBookMetadata(id, { isFavorite });
 }
@@ -347,7 +548,7 @@ export async function migrateLegacyCatalog(
         id: legacy.id, title: legacy.originalName, originalFileName: legacy.originalName,
         filePath, fileSize: legacy.sizeBytes, contentHash: null, fileType: 'pdf', dateAdded: legacy.importedAt,
         lastOpenedAt: null, currentPage: 1, totalPages: null, readingProgress: 0, readingState: 'pending',
-        isFavorite: false, status: 'available', author: null, description: null, genre: null, series: null, volumeNumber: null, language: null, coverPath: null, readingTimeSeconds: 0, updatedAt: legacy.importedAt,
+        isFavorite: false, categoryId: null, shelfPresentation: null, status: 'available', author: null, description: null, genre: null, series: null, volumeNumber: null, language: null, coverPath: null, readingTimeSeconds: 0, updatedAt: legacy.importedAt,
       };
       await db.runAsync(INSERT_SQL, ...values(book));
     }

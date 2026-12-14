@@ -5,13 +5,21 @@
 - Inicio integra el borde curvo del hero con ondas violetas y luces mágicas al 70 % de opacidad. El estante de libros recientes admite botones y desplazamiento táctil. **Ver biblioteca** y **Ver progreso** usan un fondo blanco cálido. La portada de **Tu próxima lectura** conserva las proporciones de las portadas del estante, con margen superior e inferior.
 - La ficha elige entre tres banners al abrirse y funde la ilustración con el fondo oscuro. **Tu recorrido** incluye una brújula dorada, el progreso y un botón para continuar en la página guardada. En tablet, la constelación y el diario se muestran lado a lado cuando hay espacio.
 - El diario vacío muestra a HyggeWick con una pluma mágica. Fragmentos reúne los pasajes del PDF y las frases anteriores. Cuando está vacío, invita a leer y guardar frases, notas y marcadores. Los pasajes con página guardada enlazan al lector.
-- **Tu reseña** muestra la calificación en un bloque compacto y permite desplegar el editor. Al guardar, un sello de lacre acompaña la confirmación. El [esquema de persistencia](../src/features/library/PERSISTENCE.md) describe los datos locales.
+- **Tu reseña** muestra la calificación en un bloque compacto y permite desplegar el editor. Las estrellas usan glifos tipográficos (`★`/`☆`) y, al guardar, se muestra una confirmación de texto. En **Resumen**, el libro permite asignar una **Categoría** y cambiar manualmente el **Estado de lectura** (`Pendiente`, `Leyendo`, `Terminado`) sin perder la página ni el porcentaje guardados. El [esquema de persistencia](../src/features/library/PERSISTENCE.md) describe los datos locales.
+
+## Biblioteca, estantes y categorías
+
+- La vista de **Biblioteca** incorpora un selector persistido entre **Cuadrícula** y **Estantes**, filtro por **Categoría** (con creación y asignación desde el panel inferior) y un fondo ilustrado con nubes suaves. En **Cuadrícula**, cada tarjeta ofrece acciones directas para favorito, estado de lectura, categoría y opciones del libro.
+- La vista de **Estantes** agrupa la colección por **Categoría** o **Estado de lectura** dentro de un librero oscuro con cornisa, postes de nogal y tapices rotativos. Los libros se muestran de lomo (con tres acabados), de portada o apilados hasta cuatro por columna.
+- Al mantener pulsado un estante, libro o adorno se accede a la edición del estante: reordenamiento por arrastre con desplazamiento horizontal automático en los bordes, subsecciones (`Apilados`, `De lomo`, `Portada`) y guardado por estante.
+- **Juntar tomos** agrupa libros de una saga ordenados por número o numeral romano con su portada destacada y pila lateral. **Decorar** permite añadir adornos y compañeros mágicos por estante —con emisores de luz y reflejos animados sobre los libros cercanos— y activar la enredadera de campanillas azules en los postes del librero.
+- En pantallas anchas, la barra lateral (`sidebar`) integra un tapiz de runas difuminado con degradado en su parte superior.
 
 ## Constelación de lectura
 
 El eje izquierdo muestra las páginas visitadas por primera vez y el derecho el tiempo activo diario. Todas las sesiones de una fecha suman una sola estrella celeste. Al tocar una fecha se muestran sus totales. El gráfico incluye hasta 14 fechas con actividad y conserva el historial de páginas anterior al registro de sesiones.
 
-La animación empieza cuando el gráfico entra en el área visible. Las estrellas aparecen cronológicamente con un destello y las líneas avanzan entre fechas. La preferencia de movimiento reducido muestra el gráfico directamente. En el cliente de desarrollo, **Ver gráfico de ejemplo** y **Repetir animación** permiten probar el flujo con datos ficticios en memoria.
+La animación empieza cuando el gráfico entra en el área visible. Las estrellas aparecen cronológicamente con un destello y las líneas avanzan entre fechas. La preferencia de movimiento reducido muestra el gráfico directamente.
 
 ## Metadatos de Open Library
 
@@ -29,4 +37,4 @@ Los cambios de orientación o de navegación tienen un fundido de 140 ms con Rea
 
 Los cambios de interfaz, rotación y SQLite se cargan desde Metro en el Development Build existente. El icono adaptativo y el splash nativo definidos en `app.json` se verán en una futura compilación del APK. La pantalla de carga en JavaScript usa la ilustración de HyggeWick mientras se preparan las fuentes.
 
-Se verificaron TypeScript, `git diff --check`, la exportación local de Android, el guardado de reseñas y las migraciones sobre una fila SQLite preexistente. Las pruebas con respuestas simuladas cubrieron la selección de resultados de Open Library y el filtro por idioma. Queda pendiente comprobar en la tablet el giro del lector, el inicio de la animación al desplazarse y el flujo de búsqueda y guardado de metadatos.
+Se verificaron TypeScript (`npx tsc --noEmit`), `git diff --check`, la exportación local de Android, el guardado de reseñas y las migraciones sobre una fila SQLite preexistente. Las pruebas con respuestas simuladas cubrieron la selección de resultados de Open Library y el filtro por idioma. Queda pendiente comprobar en dispositivo el giro del lector, el inicio de la animación al desplazarse, el flujo de búsqueda y guardado de metadatos, y los gestos, iluminación y edición de la vista de estantes.

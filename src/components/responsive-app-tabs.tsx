@@ -6,17 +6,21 @@ import {
   type TabListProps,
   type TabTriggerSlotProps,
 } from 'expo-router/ui';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { Pressable, StyleSheet, View, type PressableInstance } from 'react-native';
 import type { ReactNode, Ref } from 'react';
 import { usePathname, type Href } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
-import { Borders, Layout, Radii, Spacing } from '@/theme';
+import { Borders, Colors, Layout, Radii, Spacing } from '@/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { sidebarWidth, useAppViewport } from '@/components/app-viewport';
 
 type Destination = 'home' | 'library' | 'activity' | 'profile';
+
+const sidebarRunes = require('../../assets/images/sidebar-runes.png');
 
 const destinationIcons = {
   home: { ios: 'house.fill', android: 'home', web: 'home' },
@@ -133,10 +137,26 @@ function ResponsiveTabList({
         styles.tabList,
         wide ? styles.sidebar : styles.bottomBar,
         hidden && styles.hidden,
-        { backgroundColor: theme.navigation },
+        { backgroundColor: wide ? theme.sidebar : theme.navigation },
         wide && { borderRightColor: theme.divider },
         !wide && { borderTopColor: theme.divider },
       ]}>
+      {wide && !hidden ? (
+        <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
+          <Image
+            source={sidebarRunes}
+            contentFit="cover"
+            contentPosition="bottom"
+            accessible={false}
+            style={[StyleSheet.absoluteFill, { opacity: theme === Colors.dark ? 1 : 0.17 }]}
+          />
+          <LinearGradient
+            colors={[theme.sidebar, theme.sidebar, `${theme.sidebar}30`]}
+            locations={[0, 0.28, 0.62]}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
+      ) : null}
       {wide ? (
         <View style={styles.sidebarTop}>
           <View style={styles.brandRow}>

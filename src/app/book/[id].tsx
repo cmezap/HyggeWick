@@ -8,16 +8,17 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeInUp, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { BookReview } from '@/components/book-review';
+import { BookCategoryIcon, BookCategorySheet } from '@/components/book-category-sheet';
 import { RelatedAuthorBooks } from '@/components/related-author-books';
 import { ReadingConstellation } from '@/components/reading-constellation';
-import { constellationExample } from '@/features/library/constellation-example';
+import { ReadingStateIcon, readingStateOptions } from '@/components/reading-state-icon';
 import { ThemedText } from '@/components/themed-text';
 import { BookCover } from '@/components/book-cover';
 import { ThemedView } from '@/components/themed-view';
 import { ReadingNoteEditor } from '@/components/reading-note-editor';
 import { Button, IconButton } from '@/components/ui';
 import { SurfaceScheme, useTheme } from '@/hooks/use-theme';
-import { formatReadingTime, getBookById, getBookReadingTimeByDay, setBookFavorite, type Book, type BookReadingTimeDay } from '@/features/library/book-repository';
+import { formatReadingTime, getBookById, getBookReadingTimeByDay, setBookFavorite, setBookReadingState, type Book, type BookReadingTimeDay, type ReadingState } from '@/features/library/book-repository';
 import { deleteFavoriteQuote, getFavoriteQuotes, type FavoriteQuote } from '@/features/library/quote-repository';
 import { combineReadingFragments } from '@/features/library/fragment-repository';
 import { deleteReadingBookmark, getReadingBookmarks, type ReadingBookmark } from '@/features/library/bookmark-repository';
@@ -64,6 +65,9 @@ function BookDetail({ id }: { id: string }) {
   const [activeSection, setActiveSection] = useState<DetailSection>('resumen');
   const [memoryFilter, setMemoryFilter] = useState<MemoryKind | null>(null);
   const [book, setBook] = useState<Book | null>(null);
+  const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
+  const [savingReadingState, setSavingReadingState] = useState<ReadingState | null>(null);
+  const readingStateWrite = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [quotes, setQuotes] = useState<FavoriteQuote[]>([]);
@@ -82,7 +86,6 @@ function BookDetail({ id }: { id: string }) {
   const [highlightsError, setHighlightsError] = useState<string | null>(null);
   const [readingDays, setReadingDays] = useState<BookReadingDay[]>([]);
   const [readingTimeDays, setReadingTimeDays] = useState<BookReadingTimeDay[]>([]);
-  const [constellationDemo, setConstellationDemo] = useState(0);
   const [constellationVisible, setConstellationVisible] = useState(false);
   const [readingTimeError, setReadingTimeError] = useState(false);
   const [activityError, setActivityError] = useState(false);
@@ -289,11 +292,30 @@ function BookDetail({ id }: { id: string }) {
   const toggleFavorite = async () => {
     if (!book) return;
     const next = !book.isFavorite;
-    setBook({ ...book, isFavorite: next });
+    setBook((current) => current ? { ...current, isFavorite: next } : current);
     try { await setBookFavorite(book.id, next); }
-    catch { setBook({ ...book, isFavorite: !next }); setError('No se pudo actualizar el favorito.'); }
+    catch {
+      setBook((current) => current ? { ...current, isFavorite: !next } : current);
+      setError('No se pudo actualizar el favorito.');
+    }
   };
 
+  const changeReadingState = async (state: ReadingState) => {
+    if (!book || state === book.readingState || readingStateWrite.current) return;
+    readingStateWrite.current = true;
+    setSavingReadingState(state);
+    try {
+      await setBookReadingState(book.id, state);
+      setBook((current) => current ? { ...current, readingState: state } : current);
+    } catch {
+      setError('No se pudo actualizar el estado de lectura.');
+    } finally {
+      readingStateWrite.current = false;
+      setSavingReadingState(null);
+    }
+  };
+
+  const hasReadingProgress = Boolean(book && (book.lastOpenedAt || book.currentPage > 1));
   const fragments = combineReadingFragments(highlights, quotes);
   const hasMemories = fragments.length + notes.length + bookmarks.length > 0;
   const memoriesLoading = quotesLoading || highlightsLoading || notesLoading || bookmarksLoading;
@@ -357,15 +379,38 @@ function BookDetail({ id }: { id: string }) {
               <ThemedText type="small" themeColor="textMuted">Añadido el {new Date(book.dateAdded).toLocaleDateString('es-CO')}</ThemedText>
               {book.genre || book.series || book.volumeNumber ? <ThemedText type="small" themeColor="textMuted">{[book.genre, book.series, book.volumeNumber ? `Vol. ${book.volumeNumber}` : null].filter(Boolean).join(' · ')}</ThemedText> : null}
               <View style={styles.primaryActions}>
-                <Button title={book.readingState === 'pending' ? 'Comenzar a leer' : `Continuar en pág. ${book.currentPage}`} onPress={readBook} icon={<SymbolView name={{ ios: 'book.fill', android: 'menu_book', web: 'menu_book' }} size={18} tintColor={theme.textOnAccent} />} />
-                <IconButton accessibilityLabel={book.isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'} variant="subtle" onPress={() => void toggleFavorite()}
-                  icon={<SymbolView name={{ ios: book.isFavorite ? 'heart.fill' : 'heart', android: book.isFavorite ? 'favorite' : 'favorite_border', web: book.isFavorite ? 'favorite' : 'favorite_border' }} size={21} tintColor={book.isFavorite ? theme.accentSoft : theme.textSecondary} />} />
+                <Button title={hasReadingProgress ? `Continuar en pág. ${book.currentPage}` : 'Comenzar a leer'} onPress={readBook} icon={<SymbolView name={{ ios: 'book.fill', android: 'menu_book', web: 'menu_book' }} size={18} tintColor={theme.textOnAccent} />} />
+                <View style={styles.summaryIcons}>
+                  <IconButton accessibilityLabel={book.isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'} variant="subtle" onPress={() => void toggleFavorite()}
+                    icon={<SymbolView name={{ ios: book.isFavorite ? 'heart.fill' : 'heart', android: book.isFavorite ? 'favorite' : 'favorite_border', web: book.isFavorite ? 'favorite' : 'favorite_border' }} size={21} tintColor={book.isFavorite ? theme.accentSoft : theme.textSecondary} />} />
+                  <IconButton
+                    accessibilityLabel={book.categoryId === null ? 'Asignar categoría' : 'Cambiar categoría'}
+                    variant="subtle"
+                    onPress={() => setCategoryPickerOpen(true)}
+                    icon={<BookCategoryIcon assigned={book.categoryId !== null} color={book.categoryId === null ? theme.textSecondary : theme.accentSoft} />}
+                  />
+                </View>
                 <Button title="Editar" variant="secondary" onPress={editBook} />
+              </View>
+              <View style={styles.readingStateActions}>
+                <ThemedText type="smallBold" themeColor="textSecondary">Estado de lectura</ThemedText>
+                <View style={styles.readingStateButtons}>
+                  {readingStateOptions.map(({ state, label }) => {
+                    const selected = state === book.readingState;
+                    const saving = savingReadingState === state;
+                    return <IconButton key={state} variant={selected ? 'default' : 'subtle'}
+                      accessibilityLabel={label} accessibilityHint="Cambia el estado de lectura"
+                      accessibilityState={{ selected, busy: saving }} disabled={savingReadingState !== null}
+                      onPress={() => void changeReadingState(state)}
+                      icon={saving ? <ActivityIndicator size="small" color={theme.accent} /> :
+                        <ReadingStateIcon state={state} color={selected ? theme.accent : theme.textSecondary} />} />;
+                  })}
+                </View>
               </View>
             </View>
           </View>
 
-          {book.readingState !== 'pending' ? <View style={[styles.progressSection, wideSummary && styles.progressWide, styles.panel, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
+          {hasReadingProgress ? <View style={[styles.progressSection, wideSummary && styles.progressWide, styles.panel, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
             <View style={styles.sectionHeading}>
               <SymbolView name={{ ios: 'safari', android: 'explore', web: 'explore' }} size={36}
                 tintColor={theme.accent} accessible={false} />
@@ -401,25 +446,15 @@ function BookDetail({ id }: { id: string }) {
               <SymbolView name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }} size={21} tintColor={theme.accent} />
               <ThemedText type="subtitle" accessibilityRole="header">Constelación de lectura</ThemedText>
             </View>
-            {__DEV__ ? <View style={styles.collectionActions}>
-              <Button title={constellationDemo ? 'Repetir animación' : 'Ver gráfico de ejemplo'} size="small" variant="secondary"
-                onPress={() => setConstellationDemo((value) => value + 1)} />
-              {constellationDemo ? <>
-                <Button title="Volver a mis datos" size="small" variant="ghost" onPress={() => setConstellationDemo(0)} />
-                <ThemedText type="small" themeColor="accent">Datos ficticios</ThemedText>
-              </> : null}
-            </View> : null}
             <View onLayout={({ nativeEvent }) => {
               chartLayout.current = nativeEvent.layout;
               updateConstellationVisibility();
             }}>
-              <ReadingConstellation key={constellationDemo} visible={constellationVisible}
-                days={constellationDemo ? constellationExample.days : readingDays}
-                timeDays={constellationDemo ? constellationExample.timeDays : readingTimeDays}
-                viewportWidth={chartViewportWidth} />
+              <ReadingConstellation visible={constellationVisible} days={readingDays}
+                timeDays={readingTimeDays} viewportWidth={chartViewportWidth} />
             </View>
-            {!constellationDemo && activityError ? <ThemedText type="small" themeColor="error">No se pudo cargar el historial de páginas.</ThemedText> : null}
-            {!constellationDemo && readingTimeError ? <ThemedText type="small" themeColor="error">No se pudo cargar el tiempo de lectura diario.</ThemedText> : null}
+            {activityError ? <ThemedText type="small" themeColor="error">No se pudo cargar el historial de páginas.</ThemedText> : null}
+            {readingTimeError ? <ThemedText type="small" themeColor="error">No se pudo cargar el tiempo de lectura diario.</ThemedText> : null}
           </View>
 
           <View onLayout={recordSectionOffset('diario')} style={[styles.section, styles.panel, pairedActivity && styles.diaryWide, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
@@ -472,7 +507,7 @@ function BookDetail({ id }: { id: string }) {
             <ThemedText type="small" themeColor="textSecondary">
               Guarda las frases que te acompañen, anota lo que te hagan pensar y marca las páginas a las que quieras volver.
             </ThemedText>
-            {book.status === 'available' ? <Button title={book.readingState === 'pending' ? 'Comenzar a leer' : 'Volver al libro'}
+            {book.status === 'available' ? <Button title={hasReadingProgress ? 'Volver al libro' : 'Comenzar a leer'}
               size="small" variant="secondary" onPress={readBook} style={styles.fragmentInvitationAction} /> : null}
           </View> : null}
           {(() => {
@@ -518,6 +553,17 @@ function BookDetail({ id }: { id: string }) {
     </View>}
     {book && editingNote ? <ReadingNoteEditor visible={noteEditorVisible} bookTitle={book.title} page={editingNote.page} note={editingNote}
       onClose={() => { setNoteEditorVisible(false); setEditingNote(null); }} onSave={saveNoteChanges} /> : null}
+    {book && categoryPickerOpen ? (
+      <BookCategorySheet
+        book={book}
+        selectedCategoryId={book.categoryId}
+        onChoose={(category) => {
+          setBook((current) => current ? { ...current, categoryId: category?.id ?? null } : current);
+          setCategoryPickerOpen(false);
+        }}
+        onClose={() => setCategoryPickerOpen(false)}
+      />
+    ) : null}
     {error && book ? <Pressable style={[styles.errorNotice, { backgroundColor: theme.surfaceElevated }]} onPress={() => setError(null)}>
       <ThemedText type="small" themeColor="error">{error} · Cerrar</ThemedText>
     </Pressable> : null}
@@ -546,6 +592,9 @@ const styles = StyleSheet.create({
   title: { fontFamily: Typography.literary.fontFamily, fontSize: 29, lineHeight: 34, marginTop: 1 },
   author: { fontSize: 17, lineHeight: 22 }, eyebrow: { letterSpacing: 1.5, fontSize: 10 },
   primaryActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two, marginTop: Spacing.two },
+  summaryIcons: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
+  readingStateActions: { gap: Spacing.one, marginTop: Spacing.two },
+  readingStateButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.one },
   panel: { padding: Spacing.three, borderRadius: Radii.large, borderWidth: Borders.subtle },
   activityGroup: { gap: Spacing.three },
   activityGroupWide: { flexDirection: 'row', alignItems: 'stretch' },

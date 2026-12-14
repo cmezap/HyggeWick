@@ -1,6 +1,6 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
@@ -28,7 +28,7 @@ const DEFAULT_COVERS = [
 ] as const;
 
 /** Deterministic cover selection: same book always gets the same cover image. */
-function stableHash(value: string): number {
+export function bookArtworkHash(value: string): number {
   let hash = 0;
   for (let i = 0; i < value.length; i += 1) {
     hash = (hash * 31 + value.charCodeAt(i)) | 0;
@@ -36,8 +36,8 @@ function stableHash(value: string): number {
   return Math.abs(hash);
 }
 
-function defaultCoverFor(book: CoverBook) {
-  return DEFAULT_COVERS[stableHash(book.id) % DEFAULT_COVERS.length]!;
+export function defaultBookCover(id: string) {
+  return DEFAULT_COVERS[bookArtworkHash(id) % DEFAULT_COVERS.length]!;
 }
 
 // ─── Palettes ─────────────────────────────────────────────────────────────────
@@ -56,17 +56,17 @@ const PALETTES: Palette[] = [
   { colors: ['#0B091B', '#17142E', '#221832'], accent: '#C7B6EA', glyph: '✶' },
 ];
 
-function paletteFor(book: CoverBook): Palette {
+export function bookCoverPalette(book: Pick<CoverBook, 'id' | 'genre'>): Palette {
   const genre = book.genre?.toLocaleLowerCase() ?? '';
   if (/(fantas|fantasía|magia|mitolog)/.test(genre)) return PALETTES[0]!;
   if (/(ciencia ficción|sci.?fi|espacial|tecnolog)/.test(genre)) return PALETTES[1]!;
   if (/(romance|amor|poesía|poesia)/.test(genre)) return PALETTES[2]!;
   if (/(terror|horror|misterio|suspenso|thriller)/.test(genre)) return PALETTES[4]!;
   if (/(aventura|históric|historical|acción|accion)/.test(genre)) return PALETTES[3]!;
-  return PALETTES[stableHash(book.id) % PALETTES.length]!;
+  return PALETTES[bookArtworkHash(book.id) % PALETTES.length]!;
 }
 
-type BookCoverProps = { book: CoverBook; style?: StyleProp<ViewStyle>; favorite?: boolean };
+type BookCoverProps = { book: CoverBook; style?: StyleProp<ViewStyle>; favorite?: boolean; artworkOverlay?: ReactNode };
 
 export function BookCover(props: BookCoverProps) {
   return (
@@ -76,13 +76,13 @@ export function BookCover(props: BookCoverProps) {
   );
 }
 
-function CoverArtwork({ book, style, favorite = false }: BookCoverProps) {
+function CoverArtwork({ book, style, favorite = false, artworkOverlay }: BookCoverProps) {
   const dark = useColorScheme() === 'dark';
   const coverChrome = dark
     ? { border: '#281C46', background: '#01010B', accent: '#D8B96E' }
     : { border: '#D6D0DC', background: '#F4F1F5', accent: '#755B27' };
-  const palette = useMemo(() => paletteFor(book), [book.id, book.genre]);
-  const defaultCover = useMemo(() => defaultCoverFor(book), [book.id]);
+  const palette = useMemo(() => bookCoverPalette(book), [book.id, book.genre]);
+  const defaultCover = useMemo(() => defaultBookCover(book.id), [book.id]);
 
   // Three-tier priority: custom cover → default portada image → gradient fallback
   const hasCustomCover = Boolean(book.coverPath);
@@ -102,6 +102,11 @@ function CoverArtwork({ book, style, favorite = false }: BookCoverProps) {
     : title.length > 42 ? 12 : title.length > 25 ? 14 : 16;
 
   const showCustomImage = hasCustomCover && !customFailed;
+  const author = book.author?.trim() ?? '';
+  const authorCharacters = Array.from(author);
+  const authorLimit = compact ? 14 : 22;
+  const coverAuthor = !showCustomImage && authorCharacters.length > authorLimit
+    ? `${authorCharacters.slice(0, authorLimit - 1).join('').trimEnd()}…` : author;
   const showDefaultImage = !showCustomImage && !defaultFailed;
   const showGradientFallback = !showCustomImage && defaultFailed;
 
@@ -161,6 +166,8 @@ function CoverArtwork({ book, style, favorite = false }: BookCoverProps) {
           pointerEvents="none"
         />
       ) : null}
+
+      {artworkOverlay}
 
       {/* ── Vignette: smooth dark shading top + bottom for text legibility ── */}
       {!isCustomClean ? (
@@ -225,14 +232,14 @@ function CoverArtwork({ book, style, favorite = false }: BookCoverProps) {
           </View>
 
           {/* Zone 3 — Author anchored at ~75% from top (25% from bottom) */}
-          <View pointerEvents="none" style={styles.authorZone}>
+          <View pointerEvents="none" style={[styles.authorZone, !showCustomImage && styles.defaultAuthorZone]}>
             {book.series || book.volumeNumber ? (
               <ThemedText numberOfLines={1} style={[styles.series, { color: `${palette.accent}CC` }]}>
                 {[book.series, book.volumeNumber ? `VOL. ${book.volumeNumber}` : null].filter(Boolean).join(' · ')}
               </ThemedText>
             ) : null}
-            {book.author ? (
-              <ThemedText numberOfLines={1} ellipsizeMode="tail" style={styles.author}>{book.author}</ThemedText>
+            {coverAuthor ? (
+              <ThemedText numberOfLines={1} ellipsizeMode="tail" accessibilityLabel={author} style={styles.author}>{coverAuthor}</ThemedText>
             ) : null}
           </View>
         </>
@@ -328,6 +335,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 2,
   },
+  defaultAuthorZone: { left: '14%', right: '12%' },
   series: { maxWidth: '100%', fontSize: 6, lineHeight: 8, letterSpacing: 0.35, textAlign: 'center' },
   author: {
     maxWidth: '100%',
