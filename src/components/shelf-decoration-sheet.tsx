@@ -1,14 +1,15 @@
 import { BottomSheet, RNHostView } from '@expo/ui';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
+import { loadQuest } from '@/features/duel/repository';
+import { useEffect, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
 import { cabinetDecorationArt, shelfDecorationArt } from '@/components/shelf-decoration-art';
 import { ThemedText } from '@/components/themed-text';
 import { Button, IconButton } from '@/components/ui';
 import {
-  cabinetDecorationIds, selectableShelfDecorationIds, type CabinetDecorationId, type ShelfDecorationId, type ShelfKey,
+  cabinetDecorationIds, selectableShelfDecorationIds, trophyIds, type CabinetDecorationId, type ShelfDecorationId, type ShelfKey,
 } from '@/features/library/library-shelves';
 import { useTheme } from '@/hooks/use-theme';
 import { Borders, Layout, Radii, Spacing } from '@/theme';
@@ -31,6 +32,13 @@ export function ShelfDecorationSheet({ targets, cabinetDecorations, savingCabine
   onClose: () => void;
 }) {
   const theme = useTheme();
+  const [unlocked, setUnlocked] = useState(0);
+  useEffect(() => {
+    let active = true;
+    loadQuest().then(({ quest }) => { if (active) setUnlocked(quest.level); })
+      .catch(error => console.warn('No se pudieron cargar los premios', error));
+    return () => { active = false; };
+  }, []);
   const [scope, setScope] = useState<(typeof decorationScopes)[number]['key']>('ornaments');
   const [targetKey, setTargetKey] = useState<ShelfKey | null>(targets.length === 1 ? targets[0]!.key : null);
   const [selected, setSelected] = useState<ShelfDecorationId[]>([]);
@@ -92,7 +100,7 @@ export function ShelfDecorationSheet({ targets, cabinetDecorations, savingCabine
             </View>
           ) : target ? <FlatList
             key="ornaments"
-            data={selectableShelfDecorationIds}
+            data={[...trophyIds.slice(0, unlocked), ...selectableShelfDecorationIds]}
             keyExtractor={(id) => id}
             numColumns={2}
             nestedScrollEnabled

@@ -75,8 +75,11 @@ function ConstellationStar({ point, selected, timeline }: {
   </View>;
 }
 
-export function ReadingConstellation({ days, timeDays, viewportWidth, visible }: {
-  days: readonly BookReadingDay[];
+export function ReadingConstellation({ days, timeDays, viewportWidth, visible, fit = false, ranges, onDetail }: {
+  days: readonly (BookReadingDay | { date: string; count: number })[];
+  fit?: boolean;
+  onDetail?: (detail: string | undefined) => void;
+  ranges?: readonly { date: string; end: string }[];
   timeDays: readonly BookReadingTimeDay[];
   viewportWidth: number;
   visible: boolean;
@@ -99,7 +102,7 @@ export function ReadingConstellation({ days, timeDays, viewportWidth, visible }:
     const pages = days.find((day) => day.date === date);
     const time = timeDays.find((day) => day.date === date);
     return [
-      ...(pages ? [{ id: date, date, value: pages.pages.length, kind: 'pages' as const }] : []),
+      ...(pages ? [{ id: date, date, value: 'count' in pages ? pages.count : pages.pages.length, kind: 'pages' as const }] : []),
       ...(time ? [{ id: `time-${date}`, date, value: time.seconds, kind: 'time' as const }] : []),
     ];
   });
@@ -107,8 +110,8 @@ export function ReadingConstellation({ days, timeDays, viewportWidth, visible }:
     pages: Math.ceil(Math.max(1, ...entries.filter((point) => point.kind === 'pages').map((point) => point.value)) / 2) * 2,
     time: Math.ceil(Math.max(1, ...entries.filter((point) => point.kind === 'time').map((point) => point.value)) / 60) * 60,
   };
-  const width = Math.max(viewportWidth, axisWidth * 2 + dates.length * 44);
-  const graphWidth = width - axisWidth * 2;
+  const width = fit ? viewportWidth : Math.max(viewportWidth, axisWidth * 2 + dates.length * 44);
+  const graphWidth = Math.max(0, width - axisWidth * 2);
   const columnWidth = graphWidth / Math.max(1, dates.length);
   const points = entries.map((point) => {
     const column = dates.indexOf(point.date);
@@ -116,14 +119,19 @@ export function ReadingConstellation({ days, timeDays, viewportWidth, visible }:
       y: plotBottom - plotHeight * point.value / scale[point.kind] };
   });
   const selected = points.filter((point) => point.date === selectedDate);
+  const formatDate = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'long' });
+  const describeDate = (date: string) => {
+    const end = ranges?.find(range => range.date === date)?.end;
+    return end ? `${formatDate(date)} – ${formatDate(end)}` : formatDate(date);
+  };
   const describe = (point: ReadingPoint) => point.kind === 'pages'
     ? `${point.value} ${point.value === 1 ? 'página nueva' : 'páginas nuevas'}`
-    : `${formatMinutes.format(point.value / 60)} min de lectura en el día`;
+    : `${formatMinutes.format(point.value / 60)} min de lectura`;
 
   return <View style={styles.section}>
     {!points.length ? <ThemedText type="small" themeColor="textMuted">
       Tu primera estrella aparecerá cuando leas este libro.
-    </ThemedText> : <ScrollView horizontal>
+    </ThemedText> : <ScrollView horizontal scrollEnabled={!fit} showsHorizontalScrollIndicator={!fit}>
       <View style={[styles.plot, { width }]}>
         {ticks.map((tick) => {
           const y = plotBottom - tick * plotHeight;
@@ -142,20 +150,23 @@ export function ReadingConstellation({ days, timeDays, viewportWidth, visible }:
           const group = points.filter((point) => point.date === date);
           const isSelected = date === selectedDate;
           return <Pressable key={date} accessibilityRole="button" accessibilityState={{ selected: isSelected }}
-            accessibilityLabel={`${date}, ${group.map(describe).join(', ')}`} onPress={() => setSelectedDate(isSelected ? null : date)}
+            accessibilityLabel={`${describeDate(date)}, ${group.map(describe).join(', ')}`} onPress={() => {
+              setSelectedDate(isSelected ? null : date);
+              onDetail?.(isSelected ? undefined : [describeDate(date), ...group.map(describe)].join(' · '));
+            }}
             style={[styles.column, { left: axisWidth + columnWidth * index, width: columnWidth }]}>
             {group.map((point) => <ConstellationStar key={point.id} point={point} selected={isSelected} timeline={timeline} />)}
-            <ThemedText type="small" themeColor={isSelected ? 'text' : 'textMuted'} style={styles.date}>
-              {date.slice(8)}/{date.slice(5, 7)}
+            <ThemedText type="small" themeColor={isSelected ? 'text' : 'textMuted'} style={styles.date} numberOfLines={1} adjustsFontSizeToFit>
+              {columnWidth < 43 ? date.slice(8) : `${date.slice(8)}/${date.slice(5, 7)}`}
             </ThemedText>
           </Pressable>;
         })}
         <ThemedText type="smallBold" accessibilityLabel="Páginas nuevas" style={[styles.pagesUnit, { color: pageGold }]}>págs.</ThemedText>
-        <ThemedText type="smallBold" accessibilityLabel="Minutos de lectura por día" style={[styles.timeUnit, { color: sessionBlue }]}>min</ThemedText>
+        <ThemedText type="smallBold" accessibilityLabel="Minutos de lectura" style={[styles.timeUnit, { color: sessionBlue }]}>min</ThemedText>
       </View>
     </ScrollView>}
-    {selectedDate && selected.length ? <View style={styles.detail} accessibilityLiveRegion="polite">
-      <ThemedText type="smallBold">{new Date(`${selectedDate}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'long' })}</ThemedText>
+    {!onDetail && selectedDate && selected.length ? <View style={styles.detail} accessibilityLiveRegion="polite">
+      <ThemedText type="smallBold">{describeDate(selectedDate)}</ThemedText>
       {selected.map((point) => <ThemedText key={point.id} type="small" themeColor="textSecondary">
         {describe(point)}
       </ThemedText>)}

@@ -7,11 +7,21 @@ export type ShelfDecorationLight = {
 export const cabinetDecorationArt: Record<CabinetDecorationId, { label: string; source: number }> = {
   'bluebell-vines': {
     label: 'Enredadera de campanillas azules',
-    source: require('../../assets/images/shelf-cabinet/bluebell-vine.png'),
+    source: require('../../assets/images/shelf-cabinet/bluebell-vine-airy-mid.png'),
   },
 };
 
 export const shelfDecorationArt: Record<ShelfDecorationId, { label: string; source: number; light?: ShelfDecorationLight }> = {
+  'maple-teacup': { label: 'Taza de otoño', source: require('../../assets/images/duel/teacup.png') },
+  'frost-quill': { label: 'Tintero de escarcha', source: require('../../assets/images/duel/quill.png') },
+  'brass-clock': { label: 'Reloj de cuerda', source: require('../../assets/images/duel/clock.png') },
+  'sleeping-kitten': { label: 'Gatito entre páginas', source: require('../../assets/images/duel/kitten.png') },
+  'lunar-lantern': { label: 'Farol de luna', source: require('../../assets/images/duel/lantern.png'),
+    light: { color: '#FF91CC', x: 0.5, y: 0.54, spread: 2, opacity: 0.3 } },
+  'ghost-hourglass': { label: 'Giratiempo espectral', source: require('../../assets/images/duel/hourglass.png'),
+    light: { color: '#80F9DA', x: 0.5, y: 0.5, spread: 2, opacity: 0.25 } },
+  'dragon-flowers': { label: 'Hortensias del dragón', source: require('../../assets/images/duel/flowers.png'),
+    light: { color: '#BDA9FF', x: 0.5, y: 0.5, spread: 2, opacity: 0.25 } },
   'fantasma-lector': { label: 'Fantasma lector', source: require('../../assets/images/shelf-decor/magical-companions/fantasma-lector.png') },
   'hyggewick-lector': {
     label: 'HyggeWick lector', source: require('../../assets/images/shelf-decor/magical-companions/hyggewick-lector.png'),

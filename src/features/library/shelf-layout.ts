@@ -1,4 +1,4 @@
-import { getShelfItems, selectableShelfDecorationIds, shelfDecorationIds, type ShelfDecorationId, type ShelfItemKey, type ShelfPresentation } from './library-shelves';
+import { getShelfItems, trophyIds, selectableShelfDecorationIds, shelfDecorationIds, type ShelfDecorationId, type ShelfItemKey, type ShelfPresentation } from './library-shelves';
 import type { Book } from './book-repository';
 import { compareShelfVolumes, seriesKey } from './shelf-series';
 
@@ -176,7 +176,7 @@ export function getPlacedDecorations(layout: ShelfLayout): ShelfDecorationId[] {
 
 export function addShelfDecorations(layout: ShelfLayout, ids: readonly ShelfDecorationId[]): ShelfLayout {
   const placed = getPlacedDecorations(layout);
-  const items = selectableShelfDecorationIds.filter((id) => ids.includes(id) && !placed.includes(id)).map((id): ShelfItemKey => `decor:${id}`);
+  const items = [...selectableShelfDecorationIds, ...trophyIds].filter((id) => ids.includes(id) && !placed.includes(id)).map((id): ShelfItemKey => `decor:${id}`);
   if (!items.length) return layout;
   const next = addShelfSection(layout, 'decoration');
   return {

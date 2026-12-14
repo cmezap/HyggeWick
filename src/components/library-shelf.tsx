@@ -114,7 +114,7 @@ export function LibraryShelfRow({
     <View style={[styles.shelf, { paddingHorizontal: railInset }]}>
       <ShelfCabinetBacking index={index} last={last} postWidth={postWidth} />
       <ShelfBoard />
-      <ShelfCabinetPosts first={index === 0} last={last} postWidth={postWidth} bluebellVines={cabinetDecorations.includes('bluebell-vines')} />
+      <ShelfCabinetPosts index={index} last={last} postWidth={postWidth} bluebellVines={cabinetDecorations.includes('bluebell-vines')} />
       <View style={styles.headingRow}>
         <Pressable
           ref={headingAnchor}

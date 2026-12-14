@@ -21,6 +21,26 @@ const crownSource = require('../../assets/images/shelf-cabinet/violet-cornice.pn
 const postSource = require('../../assets/images/shelf-cabinet/walnut-post.png');
 const contactShadowSource = require('../../assets/images/shelf-cabinet/contact-shadow.png');
 const flowerHaloSource = require('../../assets/images/shelf-cabinet/light-falloff.png');
+const postVines = [
+  {
+    source: require('../../assets/images/shelf-cabinet/bluebell-vine-airy-high.png'), center: 47,
+    upperStem: require('../../assets/images/shelf-cabinet/bluebell-stem-high-upper.png'),
+    lowerStem: require('../../assets/images/shelf-cabinet/bluebell-stem-high-lower.png'),
+    blooms: [{ x: 0.25, y: 0.22 }, { x: 0.55, y: 0.27 }, { x: 0.59, y: 0.51 }],
+  },
+  {
+    source: cabinetDecorationArt['bluebell-vines'].source, center: 53,
+    upperStem: require('../../assets/images/shelf-cabinet/bluebell-stem-mid-upper.png'),
+    lowerStem: require('../../assets/images/shelf-cabinet/bluebell-stem-mid-lower.png'),
+    blooms: [{ x: 0.64, y: 0.22 }, { x: 0.30, y: 0.52 }, { x: 0.74, y: 0.59 }],
+  },
+  {
+    source: require('../../assets/images/shelf-cabinet/bluebell-vine-airy-low.png'), center: 50,
+    upperStem: require('../../assets/images/shelf-cabinet/bluebell-stem-low-upper.png'),
+    lowerStem: require('../../assets/images/shelf-cabinet/bluebell-stem-low-lower.png'),
+    blooms: [{ x: 0.68, y: 0.75 }, { x: 0.32, y: 0.70 }, { x: 0.44, y: 0.34 }],
+  },
+] as const;
 export const shelfBoardFootprint = 16 * shelfScale;
 const boardHeight = 28 * shelfScale;
 const spineAuthorLimit = 18;
@@ -78,27 +98,71 @@ export function ShelfCabinetBacking({ index, last, postWidth }: { index: number;
   );
 }
 
-export function ShelfCabinetPosts({ first, last, postWidth, bluebellVines }: {
-  first: boolean; last: boolean; postWidth: number; bluebellVines: boolean;
+export function ShelfCabinetPosts({ index, last, postWidth, bluebellVines }: {
+  index: number; last: boolean; postWidth: number; bluebellVines: boolean;
 }) {
   return (
-    <View pointerEvents="none" style={[styles.cabinetBounds, styles.postBounds, first && styles.cabinetTop, last && styles.cabinetBottom]}>
-      {(['left', 'right'] as const).map((side) => (
+    <View pointerEvents="none" style={[styles.postBounds, index === 0 && styles.cabinetTop, last && styles.cabinetBottom]}>
+      {(['left', 'right'] as const).map((side, sideIndex) => (
         <View key={side} style={[styles.post, { [side]: 0, width: postWidth }, side === 'right' && styles.rightPost]}>
           <Image source={postSource} accessible={false} contentFit="fill" style={StyleSheet.absoluteFill} />
           {bluebellVines ? (
-            <>
-              <Image source={flowerHaloSource} tintColor="#83A8FF" accessible={false} contentFit="fill"
-                style={[styles.flowerHalo, styles.upperFlowerHalo]} />
-              <Image source={flowerHaloSource} tintColor="#83A8FF" accessible={false} contentFit="fill"
-                style={[styles.flowerHalo, styles.lowerFlowerHalo]} />
-              <Image source={cabinetDecorationArt['bluebell-vines'].source} accessible={false} contentFit="fill"
-                style={[styles.postVine, { width: postWidth + Spacing.two + Spacing.one }]} />
-            </>
+            <CabinetPostVine
+              postWidth={postWidth}
+              variant={(index + sideIndex * 2) % postVines.length}
+              connectAbove={index > 0}
+              connectBelow={!last}
+            />
           ) : null}
         </View>
       ))}
     </View>
+  );
+}
+
+function CabinetPostVine({ postWidth, variant, connectAbove, connectBelow }: {
+  postWidth: number; variant: number; connectAbove: boolean; connectBelow: boolean;
+}) {
+  const vine = postVines[variant]!;
+  const width = Math.round(postWidth * 3.45) * 0.8;
+  const height = width * 3;
+  const left = (postWidth - width) / 2;
+  const flowerTop = `${vine.center}%` as const;
+  const stemOffset = height / 2 - height / 36;
+  const haloSize = Math.round(width * 0.9);
+  const petalHaloSize = Math.round(width * 0.67);
+  const [mainBloom] = vine.blooms;
+  return (
+    <>
+      {connectAbove ? (
+        <Image source={vine.upperStem} accessible={false} contentFit="fill" style={[styles.postVine, {
+          left, width, top: 0, bottom: `${100 - vine.center}%`, marginBottom: stemOffset,
+        }]} />
+      ) : null}
+      {connectBelow ? (
+        <Image source={vine.lowerStem} accessible={false} contentFit="fill" style={[styles.postVine, {
+          // The next post starts Spacing.one above its row. Overlap its top by one point.
+          left, width, top: flowerTop, marginTop: stemOffset, bottom: Spacing.one - 1,
+        }]} />
+      ) : null}
+      <View pointerEvents="none" style={[styles.postVine, {
+        width, height, top: flowerTop, marginTop: -height / 2, left,
+      }]}>
+        <Image source={flowerHaloSource} tintColor="#8AA5F0" accessible={false} contentFit="fill"
+          style={[styles.vineFlowerHalo, {
+            width: haloSize, height: haloSize, top: height * mainBloom.y - haloSize / 2,
+            left: width * mainBloom.x - haloSize / 2,
+          }]} />
+        <Image source={vine.source} accessible={false} contentFit="contain" style={StyleSheet.absoluteFill} />
+        {vine.blooms.map(({ x, y }) => (
+          <Image key={y} source={flowerHaloSource} tintColor="#A2B7F6" accessible={false} contentFit="fill"
+            style={[styles.vinePetalHalo, {
+              width: petalHaloSize, height: petalHaloSize, top: height * y - petalHaloSize / 2,
+              left: width * x - petalHaloSize / 2,
+            }]} />
+        ))}
+      </View>
+    </>
   );
 }
 
@@ -209,13 +273,12 @@ const styles = StyleSheet.create({
   cabinetTop: { borderTopLeftRadius: Radii.small, borderTopRightRadius: Radii.small },
   cabinetBottom: { borderBottomLeftRadius: Radii.small, borderBottomRightRadius: Radii.small },
   tapestryInset: { position: 'absolute', top: 0, bottom: 0, overflow: 'hidden' },
-  postBounds: { top: -Spacing.one },
+  postBounds: { position: 'absolute', left: 0, right: 0, bottom: 0, top: -Spacing.one, overflow: 'visible' },
   post: { position: 'absolute', top: 0, bottom: 0, backgroundColor: shelfArt.wood },
   rightPost: { transform: [{ scaleX: -1 }] },
-  postVine: { position: 'absolute', top: 0, bottom: 0, left: -Spacing.half },
-  flowerHalo: { position: 'absolute', width: 42, height: 48, left: -8, opacity: 0.17, transform: [{ translateY: -24 }] },
-  upperFlowerHalo: { top: '20%' },
-  lowerFlowerHalo: { top: '66%' },
+  postVine: { position: 'absolute' },
+  vineFlowerHalo: { position: 'absolute', opacity: 0.18 },
+  vinePetalHalo: { position: 'absolute', opacity: 0.13 },
   board: { position: 'absolute', left: 0, right: 0, bottom: 0, height: boardHeight, overflow: 'hidden' },
   boardArtwork: { ...StyleSheet.absoluteFill, left: '-4%', right: '-4%' },
   ledgeShadow: {

@@ -1,5 +1,10 @@
+import { LibrarySummary } from '@/features/duel/library-summary';
+import { Adventure } from '@/features/duel/adventure';
+import { loadProgress, type Progress } from '@/features/duel/repository';
 import { useAppViewport } from '@/components/app-viewport';
 import { useFocusEffect, usePathname, useRouter, type Href } from 'expo-router';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -25,6 +30,7 @@ export default function ActivityScreen() {
   const { tabContentWidth: width } = useAppViewport();
   const wide = width >= Layout.tabletBreakpoint;
   const [books, setBooks] = useState<Book[]>([]);
+  const [data, setData] = useState<Progress>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
@@ -32,6 +38,7 @@ export default function ActivityScreen() {
     setLoading(true);
     try {
       setBooks(await getLibraryBooks());
+      setData(await loadProgress());
       setError(false);
     } catch {
       setError(true);
@@ -45,11 +52,6 @@ export default function ActivityScreen() {
   const overview = summarizeReadingProgress(books);
   const inProgress = books.filter((book) => book.readingState === 'reading');
   const completed = books.filter((book) => book.readingState === 'finished');
-  const pending = books.filter((book) => book.readingState === 'pending');
-  const columns = width >= 1000 ? 5 : width >= 740 ? 4 : width >= 520 ? 3 : 2;
-  const completedRows = chunkBooks(completed, columns);
-  const pendingRows = chunkBooks(pending, columns);
-
   const openDetails = (book: Book) => {
     router.push({ pathname: '/book/[id]', params: { id: book.id } } as unknown as Href);
   };
@@ -58,31 +60,24 @@ export default function ActivityScreen() {
     openLibraryBook(book, pathname);
   };
 
-  const startBook = (book: Book) => {
-    openLibraryBook(book, pathname, 1);
-  };
-
   return <ThemedView style={styles.screen}>
     <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
       <View style={styles.content}>
-        <View style={styles.heading}>
-          <View style={[styles.headingSigil, { backgroundColor: theme.surfaceSelected }]}>
-            <SymbolView name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }} size={23} tintColor={theme.accent} />
-          </View>
-          <View style={styles.headingCopy}>
-            <ThemedText type="title">Tu progreso</ThemedText>
-            <ThemedText themeColor="textSecondary">Cada página te acerca un poco más a otra historia.</ThemedText>
-            <ThemedText type="small" themeColor="textMuted">{overview.totalBooks} {overview.totalBooks === 1 ? 'libro en tu estante' : 'libros en tu estante'}</ThemedText>
-          </View>
-        </View>
-
         {loading ? <Surface variant="subtle" style={styles.loadingCard}>
           <ActivityIndicator color={theme.accent} />
           <ThemedText themeColor="textMuted">Contando páginas y lecturas…</ThemedText>
-        </Surface> : error ? <Surface variant="subtle" style={styles.messageCard}>
+        </Surface> : error || !data ? <Surface variant="subtle" style={styles.messageCard}>
           <ThemedText themeColor="error" accessibilityRole="alert">No pudimos cargar tu progreso.</ThemedText>
           <Button title="Volver a intentar" size="small" variant="ghost" onPress={() => void loadBooks()} />
         </Surface> : <>
+          <Adventure data={data} wide={wide} reload={loadBooks} read={() => {
+            const next = inProgress.find(book => book.status === 'available');
+            if (next) continueBook(next);
+            else router.push('/library' as Href);
+          }} />
+
+          <LibrarySummary data={data} wide={wide} overview={overview} favorites={books.filter(book => book.isFavorite).length} />
+
           <Surface variant="elevated" style={styles.overviewCard}>
             <View style={styles.overviewHeading}>
               <View style={styles.overviewCopy}>
@@ -108,12 +103,6 @@ export default function ActivityScreen() {
             </View>
           </Surface>
 
-          <View style={[styles.statsRow, wide && styles.statsRowWide]}>
-            <StatCard label="Pendientes" count={overview.pendingBooks} glyph="✧" color={theme.textSecondary} />
-            <StatCard label="Leyendo" count={overview.readingBooks} glyph="☾" color={theme.accentLavender} />
-            <StatCard label="Terminados" count={overview.finishedBooks} glyph="✦" color={theme.accent} />
-          </View>
-
           {overview.totalBooks === 0 ? <Surface variant="subtle" style={styles.emptyState}>
             <View style={[styles.emptyIcon, { backgroundColor: theme.surfaceSelected }]}>
               <SymbolView name={{ ios: 'books.vertical', android: 'library_books', web: 'menu_book' }} size={26} tintColor={theme.accentSoft} />
@@ -121,138 +110,93 @@ export default function ActivityScreen() {
             <ThemedText type="subtitle" style={styles.emptyTitle}>Tu estante empieza aquí</ThemedText>
             <ThemedText type="small" themeColor="textSecondary" style={styles.emptyCopy}>Cuando agregues un libro, sus páginas encontrarán un lugar en este rincón.</ThemedText>
             <Button title="Ir a Biblioteca" onPress={() => router.push('/library' as Href)} />
-          </Surface> : <>
-            <View style={styles.section}>
-              <SectionHeading title="Entre páginas" count={inProgress.length} accent={theme.accentLavender} />
-              {inProgress.length ? inProgress.map((book) => <ProgressBookCard key={book.id} book={book}
-                onDetails={() => openDetails(book)} onContinue={() => continueBook(book)} />)
-                : <EmptySection copy="Todavía no hay lecturas en curso. Cuando abras un libro, lo encontrarás aquí." />}
-            </View>
-
-            <View style={styles.section}>
-              <SectionHeading title="Historias terminadas" count={completed.length} accent={theme.accent} />
-              {completed.length ? <View style={styles.compactGrid}>
-                {completedRows.map((row, rowIndex) => <View key={`completed-${rowIndex}`} style={styles.compactRow}>
-                  {row.map((book) => <CompactBookCard key={book.id} book={book} action="details" onDetails={() => openDetails(book)} />)}
-                  {row.length < columns ? <View style={{ flex: columns - row.length }} /> : null}
-                </View>)}
-              </View> : <EmptySection copy="Tus libros completados se reunirán aquí, como pequeñas luces en el estante." />}
-            </View>
-
-            <View style={styles.section}>
-              <SectionHeading title="Por descubrir" count={pending.length} accent={theme.textSecondary} />
-              {pending.length ? <View style={styles.compactGrid}>
-                {pendingRows.map((row, rowIndex) => <View key={`pending-${rowIndex}`} style={styles.compactRow}>
-                  {row.map((book) => <CompactBookCard key={book.id} book={book} action="start" onDetails={() => openDetails(book)} onStart={() => startBook(book)} />)}
-                  {row.length < columns ? <View style={{ flex: columns - row.length }} /> : null}
-                </View>)}
-              </View> : <EmptySection copy="Has comenzado todas las historias de tu biblioteca." />}
-            </View>
-          </>}
+          </Surface> : <FinishedStories books={completed} onDetails={openDetails} />}
         </>}
       </View>
     </ScrollView>
   </ThemedView>;
 }
 
-function StatCard({ label, count, glyph, color }: { label: string; count: number; glyph: string; color: string }) {
-  return <Surface variant="subtle" style={styles.statCard}>
-    <ThemedText style={[styles.statGlyph, { color }]}>{glyph}</ThemedText>
-    <ThemedText style={styles.statCount}>{count}</ThemedText>
-    <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>{label}</ThemedText>
-  </Surface>;
-}
-
-function SectionHeading({ title, count, accent }: { title: string; count: number; accent: string }) {
-  return <View style={styles.sectionHeading}>
-    <ThemedText type="subtitle">{title}</ThemedText>
-    <ThemedText type="smallBold" style={{ color: accent }}>{count}</ThemedText>
-  </View>;
-}
-
-function ProgressBookCard({ book, onDetails, onContinue }: { book: Book; onDetails: () => void; onContinue: () => void }) {
+function FinishedStories({ books, onDetails }: { books: Book[]; onDetails: (book: Book) => void }) {
   const theme = useTheme();
-  const percent = Math.round(book.readingProgress * 100);
-  return <Surface variant="subtle" style={styles.progressBookCard}>
-    <Pressable accessibilityRole="button" accessibilityLabel={`Ver ficha de ${book.title}`} onPress={onDetails}>
-      <BookCover book={book} style={styles.progressCover} />
-    </Pressable>
-    <View style={styles.progressBookInfo}>
-      <Pressable accessibilityRole="button" onPress={onDetails}>
-        <ThemedText type="smallBold" numberOfLines={2}>{book.title.replace(/\.pdf$/i, '')}</ThemedText>
-      </Pressable>
-      <ThemedText type="small" themeColor="textSecondary">
-        {book.totalPages ? `Página ${book.currentPage} de ${book.totalPages}` : `Página ${book.currentPage} · total por conocer`}
-        {book.readingTimeSeconds > 0 ? `  ·  ${formatReadingTime(book.readingTimeSeconds, true)}` : ''}
-      </ThemedText>
-      <View style={styles.bookProgressLine}>
-        <ProgressBar value={percent} accessibilityLabel={`Progreso de ${book.title}`} />
-        <ThemedText type="smallBold" themeColor="accentSoft">{book.totalPages ? `${percent}%` : '—'}</ThemedText>
-      </View>
-      {book.status === 'missing' ? <ThemedText type="small" themeColor="error">PDF no disponible</ThemedText> : null}
-      <View style={styles.bookCardActions}>
-        <Button title="Ficha" size="small" variant="ghost" onPress={onDetails} />
-        {book.status === 'available' ? <Button title="Continuar" size="small" onPress={onContinue} /> : null}
-      </View>
+  const [width, setWidth] = useState(0);
+  const columns = width >= 1000 ? 3 : width >= 650 ? 2 : 1;
+  const itemWidth = (width - (columns - 1) * Spacing.three) / columns;
+  const compact = itemWidth < 300;
+
+  return <View style={styles.collection} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+    <View style={styles.collectionTitle}>
+      <ThemedText type="subtitle" accessibilityRole="header">Historias terminadas</ThemedText>
+      <View style={[styles.rule, { backgroundColor: theme.border }]} />
+      <ThemedText type="smallBold" themeColor="accent">✦  {books.length}</ThemedText>
     </View>
-  </Surface>;
-}
-
-function chunkBooks(books: Book[], columns: number) {
-  const rows: Book[][] = [];
-  for (let index = 0; index < books.length; index += columns) rows.push(books.slice(index, index + columns));
-  return rows;
-}
-
-function CompactBookCard({ book, action, onDetails, onStart }: {
-  book: Book; action: 'details' | 'start'; onDetails: () => void; onStart?: () => void;
-}) {
-  const theme = useTheme();
-  return <View style={[styles.compactBookCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-    <Pressable accessibilityRole="button" accessibilityLabel={`Ver ficha de ${book.title}`} onPress={onDetails}
-      style={({ pressed }) => [styles.compactBookContent, pressed && styles.pressed]}>
-      <BookCover book={book} style={styles.compactCover} />
-      <ThemedText type="smallBold" numberOfLines={1} ellipsizeMode="tail" style={styles.compactTitle}>{book.title.replace(/\.pdf$/i, '')}</ThemedText>
-      <ThemedText type="small" themeColor="textMuted">{action === 'start' ? 'Aún por abrir' : 'Lectura completa'}</ThemedText>
-    </Pressable>
-    {action === 'start' ? <Button title={book.status === 'available' ? 'Comenzar' : 'Ver ficha'} size="small"
-      variant={book.status === 'available' ? 'ghost' : 'secondary'} onPress={book.status === 'available' ? onStart : onDetails} /> : null}
-  </View>;
-}
-
-function EmptySection({ copy }: { copy: string }) {
-  const theme = useTheme();
-  return <View style={[styles.sectionEmpty, { borderColor: theme.border }]}>
-    <ThemedText style={{ color: theme.accentSoft }}>✧</ThemedText>
-    <ThemedText type="small" themeColor="textMuted" style={styles.sectionEmptyCopy}>{copy}</ThemedText>
+    {!books.length ? <View style={styles.emptyCollection}>
+      <Image source={require('../../assets/images/hyggewick-empty-reading-journal.png')} contentFit="contain"
+        style={styles.emptyArt} accessible={false} />
+      <ThemedText themeColor="textSecondary" style={styles.detail}>Aquí aparecerá tu primera historia terminada.</ThemedText>
+    </View> : <View style={styles.gallery}>
+      {books.map(book => {
+        const title = book.title.replace(/\.pdf$/i, '');
+        const stats = [
+          book.totalPages && book.totalPages + ' págs.',
+          book.readingTimeSeconds > 0 && formatReadingTime(book.readingTimeSeconds, true),
+        ].filter(Boolean).join('  ·  ');
+        return <Pressable key={book.id} accessibilityRole="button"
+          accessibilityLabel={['Ver ficha de ' + title, book.author, book.rating && book.rating + ' de 5 estrellas', stats].filter(Boolean).join(', ')}
+          onPress={() => onDetails(book)}
+          style={({ pressed }) => [styles.story, { width: width ? itemWidth : '100%',
+            borderColor: pressed ? theme.accent : theme.border, opacity: pressed ? .82 : 1 }]}>
+          <LinearGradient colors={[theme.surfaceSelected, theme.backgroundSecondary, theme.navigation]}
+            start={{ x: 0, y: 0 }} end={{ x: 1, y: .8 }} style={StyleSheet.absoluteFill} />
+          <Image source={require('../../assets/images/constellation-corner-stars.png')}
+            contentFit="contain" style={styles.stars} accessible={false} />
+          <View style={{ width: compact ? 78 : 100 }}>
+            <BookCover book={book} style={styles.cover} />
+            <Image source={require('../../assets/images/hyggewick-wax-seal-star.png')}
+              contentFit="contain" style={styles.seal} accessible={false} />
+          </View>
+          <View style={styles.detail}>
+            <ThemedText type="subtitle" style={styles.storyTitle} numberOfLines={3}>{title}</ThemedText>
+            {!!book.author && <ThemedText type="small" themeColor="textSecondary" numberOfLines={2}>{book.author}</ThemedText>}
+            {!!book.rating && <ThemedText themeColor="accent" style={styles.rating}>
+              {'★'.repeat(book.rating)}<ThemedText themeColor="textMuted">{'☆'.repeat(5 - book.rating)}</ThemedText>
+            </ThemedText>}
+            <View style={[styles.storyFooter, { borderColor: theme.border }]}>
+              <ThemedText type="small" themeColor="accent" style={{ flexShrink: 1 }}>{stats || 'Ver ficha'}</ThemedText>
+              <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                size={16} tintColor={theme.accent} />
+            </View>
+          </View>
+        </Pressable>;
+      })}
+    </View>}
   </View>;
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, minWidth: 0 },
   scrollContent: { flexGrow: 1, paddingHorizontal: Layout.phoneHorizontalMargin, paddingVertical: Spacing.four },
-  content: { width: '100%', maxWidth: Layout.contentMaxWidth, alignSelf: 'center', gap: Spacing.four },
-  heading: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
-  headingSigil: { width: 50, height: 50, borderRadius: Radii.large, alignItems: 'center', justifyContent: 'center' },
-  headingCopy: { flex: 1, minWidth: 0, gap: Spacing.one },
+  content: { width: '100%', maxWidth: 1200, alignSelf: 'center', gap: Spacing.four },
   overviewCard: { gap: Spacing.three, padding: Spacing.four },
   overviewHeading: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two }, overviewCopy: { flex: 1, minWidth: 0, gap: Spacing.one },
   overviewPercent: { fontFamily: 'serif', fontSize: 33, lineHeight: 40, fontWeight: '700' },
   pageCountRow: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: Spacing.one },
-  statsRow: { flexDirection: 'row', gap: Spacing.two }, statsRowWide: { gap: Spacing.three },
-  statCard: { flex: 1, minWidth: 0, paddingVertical: Spacing.two, paddingHorizontal: Spacing.one, alignItems: 'center', gap: 2, borderRadius: Radii.medium },
-  statGlyph: { fontSize: 14, lineHeight: 17 }, statCount: { fontSize: 20, lineHeight: 25, fontWeight: '700' },
-  section: { gap: Spacing.two }, sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  progressBookCard: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, padding: Spacing.three },
-  progressCover: { width: 64, height: 96, flexShrink: 0 }, progressBookInfo: { flex: 1, minWidth: 0, gap: Spacing.one },
-  bookProgressLine: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  bookCardActions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.one, marginTop: Spacing.one },
-  compactGrid: { gap: Spacing.two }, compactRow: { flexDirection: 'row', gap: Spacing.two },
-  compactBookCard: { flex: 1, minWidth: 0, padding: Spacing.two, borderWidth: 1, borderRadius: Radii.medium, alignItems: 'flex-start', gap: Spacing.one },
-  compactBookContent: { width: '100%', minWidth: 0, alignItems: 'stretch', gap: Spacing.one },
-  compactCover: { width: 52, height: 78, flexShrink: 0, alignSelf: 'center' }, compactTitle: { width: '100%', height: 20, flexShrink: 0 }, startLabel: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
-  sectionEmpty: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, padding: Spacing.three, borderWidth: 1, borderStyle: 'dashed', borderRadius: Radii.medium },
-  sectionEmptyCopy: { flex: 1, lineHeight: 19 }, pressed: { opacity: 0.78 },
+  collection: { gap: Spacing.three },
+  collectionTitle: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, flexWrap: 'wrap' },
+  rule: { flex: 1, height: 1 },
+  emptyCollection: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
+  emptyArt: { width: 84, height: 84 },
+  gallery: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three },
+  story: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, padding: Spacing.three,
+    overflow: 'hidden', borderRadius: Radii.large, borderWidth: 1, minHeight: 160 },
+  stars: { position: 'absolute', top: 0, right: 0, width: 86, height: 52, opacity: .65 },
+  cover: { borderRadius: Radii.small },
+  seal: { position: 'absolute', right: -10, bottom: -10, width: 40, height: 40 },
+  detail: { flex: 1, minWidth: 0, gap: Spacing.one },
+  storyTitle: { fontSize: 18, lineHeight: 25 },
+  rating: { letterSpacing: 1 },
+  storyFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    borderTopWidth: 1, marginTop: Spacing.two, paddingTop: Spacing.two },
   loadingCard: { minHeight: 140, alignItems: 'center', justifyContent: 'center', gap: Spacing.two },
   messageCard: { alignItems: 'flex-start', gap: Spacing.two },
   emptyState: { minHeight: 320, alignItems: 'center', justifyContent: 'center', padding: Spacing.five, gap: Spacing.three },

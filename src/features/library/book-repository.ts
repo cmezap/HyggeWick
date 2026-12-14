@@ -237,6 +237,23 @@ async function database() {
         BEGIN
           UPDATE books SET reading_time_seconds = reading_time_seconds + NEW.seconds - OLD.seconds WHERE id = NEW.book_id;
         END;
+        CREATE TABLE IF NOT EXISTS duel_days (date TEXT PRIMARY KEY, seconds INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS duel_progress (
+          id INTEGER PRIMARY KEY CHECK(id = 1), level INTEGER NOT NULL DEFAULT 0,
+          battle TEXT, revision INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT OR IGNORE INTO duel_days
+          SELECT session_date, SUM(seconds) FROM book_reading_sessions
+          WHERE NOT EXISTS (SELECT 1 FROM duel_progress) GROUP BY session_date;
+        INSERT OR IGNORE INTO duel_progress(id) VALUES(1);
+        -- Preserve earned time when a book is removed. Session checkpoints are cumulative.
+        CREATE TRIGGER IF NOT EXISTS duel_insert AFTER INSERT ON book_reading_sessions BEGIN
+          INSERT INTO duel_days VALUES(NEW.session_date, NEW.seconds)
+            ON CONFLICT(date) DO UPDATE SET seconds = seconds + NEW.seconds;
+        END;
+        CREATE TRIGGER IF NOT EXISTS duel_update AFTER UPDATE OF seconds ON book_reading_sessions BEGIN
+          UPDATE duel_days SET seconds = seconds + NEW.seconds - OLD.seconds WHERE date = NEW.session_date;
+        END;
       `);
       return db;
     })().catch((error) => {
@@ -246,6 +263,8 @@ async function database() {
   }
   return databasePromise;
 }
+
+export { database as libraryDatabase };
 
 function fromRow(row: Record<string, unknown>): Book {
   const manualState = row.reading_state_override;
