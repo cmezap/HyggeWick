@@ -10,7 +10,8 @@ import { shelfDecorationArt } from '@/components/shelf-decoration-art';
 import { trophyIds } from '@/features/library/library-shelves';
 import { useTheme } from '@/hooks/use-theme';
 import { Radii, Spacing } from '@/theme';
-import { Arena, enemies } from './arena';
+import { Arena } from './arena';
+import { enemies } from './art';
 import { chapters } from './game';
 
 const viewability = { itemVisiblePercentThreshold: 60 };

@@ -27,9 +27,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#01010B",
-          "image": "./assets/images/Hyggewick_icon.png",
-          "imageWidth": 136
+          "backgroundColor": "#01010B"
         }
       ],
       "expo-sqlite"

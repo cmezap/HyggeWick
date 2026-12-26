@@ -86,6 +86,15 @@ function TabButton({
   const theme = useTheme();
   const { ref, style, accessibilityState, ...pressableProps } = props;
   const selected = Boolean(isFocused);
+  const { compactPortrait } = useAppViewport();
+
+  const icon = (
+    <SymbolView
+      name={destinationIcons[destination]}
+      size={compactPortrait ? 24 : 22}
+      tintColor={selected ? (compactPortrait ? Colors.dark.textOnAccent : theme.accent) : theme.textMuted}
+    />
+  );
 
   return (
     <Pressable
@@ -98,22 +107,26 @@ function TabButton({
         typeof style === 'function' ? style(state) : style,
         styles.tabButton,
         wide ? styles.wideTabButton : styles.compactTabButton,
+        compactPortrait && styles.phoneTab,
         selected && wide && { backgroundColor: theme.surfaceSelected },
         selected && wide && { borderLeftColor: theme.accent, borderLeftWidth: Borders.selected },
         state.pressed && styles.pressed,
       ]}>
-      <SymbolView
-        name={destinationIcons[destination]}
-        size={22}
-        tintColor={selected ? theme.accent : theme.textMuted}
-      />
+      {compactPortrait ? (
+        <View style={styles.iconPill}>
+          {selected && <LinearGradient colors={['#FFE7AA', '#D8B96E']} style={StyleSheet.absoluteFill} />}
+          {icon}
+        </View>
+      ) : icon}
       <ThemedText
         type="small"
         numberOfLines={1}
-        style={{ color: selected ? theme.accent : theme.textSecondary, fontWeight: selected ? '700' : '500' }}>
+        adjustsFontSizeToFit={compactPortrait}
+        minimumFontScale={0.8}
+        style={[compactPortrait && styles.phoneLabel, { color: selected ? theme.accent : theme.textSecondary, fontWeight: selected ? '700' : '500' }]}>
         {label || children}
       </ThemedText>
-      {selected && !wide && (
+      {selected && !wide && !compactPortrait && (
         <View style={[styles.activeIndicator, { backgroundColor: theme.accent }]} />
       )}
     </Pressable>
@@ -128,6 +141,7 @@ function ResponsiveTabList({
   ...props
 }: TabListProps & { wide: boolean; hidden: boolean }) {
   const theme = useTheme();
+  const { compactPortrait } = useAppViewport();
 
   return (
     <View
@@ -136,11 +150,16 @@ function ResponsiveTabList({
         style,
         styles.tabList,
         wide ? styles.sidebar : styles.bottomBar,
+        compactPortrait && styles.phoneBar,
         hidden && styles.hidden,
         { backgroundColor: wide ? theme.sidebar : theme.navigation },
         wide && { borderRightColor: theme.divider },
         !wide && { borderTopColor: theme.divider },
       ]}>
+      {compactPortrait && !hidden && (
+        <LinearGradient pointerEvents="none" colors={theme === Colors.dark
+          ? ['#2C2142', '#151125'] : ['#F4EDFC', '#EDE5DA']} style={StyleSheet.absoluteFill} />
+      )}
       {wide && !hidden ? (
         <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
           <Image
@@ -188,6 +207,12 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.one,
     borderTopWidth: Borders.subtle,
   },
+  phoneBar: { paddingHorizontal: 4, paddingVertical: 8, paddingBottom: 8, overflow: 'hidden',
+    borderTopLeftRadius: 24, borderTopRightRadius: 24 },
+  phoneTab: { paddingHorizontal: 0, paddingBottom: 0, gap: 4, minHeight: 54 },
+  iconPill: { width: 58, maxWidth: '100%', height: 32, borderRadius: 18, overflow: 'hidden',
+    alignItems: 'center', justifyContent: 'center' },
+  phoneLabel: { fontSize: 12, lineHeight: 16, maxWidth: '100%' },
   sidebar: {
     width: sidebarWidth,
     height: '100%',

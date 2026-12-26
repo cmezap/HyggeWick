@@ -1,4 +1,4 @@
-import { Image } from 'expo-image';
+import { ShelfImage as Image } from './shelf-image';
 import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useDerivedValue } from 'react-native-reanimated';
 

@@ -9,11 +9,12 @@ export const selectableShelfDecorationIds = [
   'brass-telescope', 'terrestrial-globe', 'blue-hydrangeas', 'amber-hourglass',
 ] as const;
 
-export const trophyIds = ['lunar-lantern', 'ghost-hourglass', 'dragon-flowers',
+export const trophyIds = ['lunar-lantern', 'ghost-hourglass', 'dragon-flowers'] as const;
+export const allTrophyIds = [...trophyIds,
   'maple-teacup', 'frost-quill', 'brass-clock', 'sleeping-kitten'] as const;
 
 export const shelfDecorationIds = [
-  ...trophyIds,
+  ...allTrophyIds,
   'brass-telescope', 'terrestrial-globe', 'ceramic-cat', 'blue-hydrangeas',
   'amber-hourglass', 'desert-succulent', 'vintage-camera', 'mini-gramophone',
   ...magicalShelfDecorationIds,

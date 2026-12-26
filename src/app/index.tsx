@@ -2,10 +2,11 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
 import { useAppViewport } from '@/components/app-viewport';
 
+import { LaunchReady } from '@/components/launch-scene';
 import { BookCover } from '@/components/book-cover';
 import { HomeReadingWeek } from '@/components/home-reading-week';
 import { ThemedText } from '@/components/themed-text';
@@ -34,10 +35,10 @@ const shelfShare = 0.56;
 
 type ReadingMemory = { bookId: string; excerpt: string; page: number | null; quote: boolean };
 
-function ParchmentPanel({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+function ParchmentPanel({ children, style, artworkOpacity = 0.7 }: { children: ReactNode; style?: StyleProp<ViewStyle>; artworkOpacity?: number }) {
   return (
     <View style={[styles.parchment, style]}>
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.parchmentArtwork]}>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: artworkOpacity }]}>
         <Image source={parchmentArtwork} style={StyleSheet.absoluteFill} contentFit="fill" accessible={false} />
       </View>
       {children}
@@ -55,11 +56,16 @@ function ParchmentFooter({ children }: { children: ReactNode }) {
 }
 
 export default function HomeScreen() {
+  const markHomeReady = useContext(LaunchReady);
   const pathname = usePathname();
-  const { width, landscape, fontScale, tabContentWidth: availableWidth } = useAppViewport();
+  const { width, landscape, fontScale, tabContentWidth: availableWidth, compactPortrait, androidPortrait } = useAppViewport();
   const wide = width >= Layout.tabletBreakpoint || (width >= 600 && landscape);
   const { cellWidth, cellHorizontalPadding } = getLibraryGridLayout(availableWidth);
-  const preferredShelfCardWidth = Math.round(Math.max(0, cellWidth - cellHorizontalPadding * 2) * 0.8);
+  const inset = compactPortrait ? Spacing.three : Spacing.four;
+  const contentWidth = Math.max(0, Math.min(availableWidth, homeMaxWidth) - inset * 2);
+  const preferredShelfCardWidth = compactPortrait
+    ? Math.max(88, Math.min(112, Math.floor((contentWidth - Spacing.three * 2) / 3.25)))
+    : Math.round(Math.max(0, cellWidth - cellHorizontalPadding * 2) * 0.8);
   const [shelfPage, setShelfPage] = useState(0);
   const shelfScroll = useRef<ScrollViewInstance>(null);
   const [books, setBooks] = useState<Book[]>([]);
@@ -102,7 +108,9 @@ export default function HomeScreen() {
       setMemory(note ? { bookId: note.bookId, excerpt: note.content, page: note.page, quote: false } : null);
     }
   }, []);
-  useFocusEffect(useCallback(() => { void loadBooks(); }, [loadBooks]));
+  useFocusEffect(useCallback(() => {
+    void loadBooks().finally(markHomeReady);
+  }, [loadBooks, markHomeReady]));
 
   const recent = books.filter((book) => book.status === 'available')
     .sort((a, b) => (b.lastOpenedAt ?? b.dateAdded).localeCompare(a.lastOpenedAt ?? a.dateAdded));
@@ -115,14 +123,14 @@ export default function HomeScreen() {
   const memoryBook = memory && recent.find((book) => book.id === memory.bookId);
   const showMemory = Boolean(memoryBook) || (memoryReady && !loadError);
   const showWeek = readingActivity != null && !loadError && books.length > 0;
-  const sideBySide = availableWidth / fontScale >= 730;
-  const pairedShelf = sideBySide && showWeek && shelf.length > 0;
-  const contentWidth = Math.max(0, Math.min(availableWidth, homeMaxWidth) - Spacing.four * 2);
+  const sideBySide = availableWidth / fontScale >= 730 && !compactPortrait;
+  const pairedShelf = sideBySide && showWeek && shelf.length > 0 && (!androidPortrait || availableWidth >= 900);
   const shelfWidth = Math.max(1, pairedShelf ? (contentWidth - Spacing.four) * shelfShare : contentWidth);
   const booksPerPage = sideBySide ? 4 : Math.max(1, Math.min(4, Math.floor(
     (shelfWidth + Spacing.three) / Math.max(1, preferredShelfCardWidth + Spacing.three),
   )));
-  const shelfCardWidth = Math.max(0, Math.min(preferredShelfCardWidth,
+  const maxCardWidth = androidPortrait && !pairedShelf && !compactPortrait ? 180 : preferredShelfCardWidth;
+  const shelfCardWidth = Math.max(0, Math.min(maxCardWidth,
     Math.floor((shelfWidth - Spacing.three * (booksPerPage - 1)) / booksPerPage),
   ));
   const lastShelfPage = Math.max(0, Math.ceil(shelf.length / booksPerPage) - 1);
@@ -134,7 +142,11 @@ export default function HomeScreen() {
   const pairedEditorial = landscape && sideBySide && showSuggestion && showMemory;
   const editorialColumnWidth = (contentWidth - Spacing.four) / 2;
   const suggestionPanelWidth = pairedEditorial ? editorialColumnWidth : contentWidth;
-  const suggestionCoverWidth = Math.min(shelfCardWidth, Math.max(1, suggestionPanelWidth - Spacing.four * 2 - Spacing.three - 116));
+  const suggestionCoverWidth = Math.min(shelfCardWidth, Math.max(1, suggestionPanelWidth - inset * 2 - Spacing.three - (compactPortrait ? 144 : 116)));
+  const panelStyle = compactPortrait && styles.phonePanel;
+  const parchmentOpacity = compactPortrait ? 0.9 : 0.7;
+  const editorialStyle = [styles.editorialText, compactPortrait && styles.phoneEditorial];
+  const emptyLibraryPortrait = compactPortrait && !loading && !loadError && books.length === 0;
   const paper = Colors.light;
   const night = Colors.dark;
 
@@ -152,24 +164,78 @@ export default function HomeScreen() {
 
   const suggestionSection = showSuggestion ? (
     <View style={[styles.section, pairedEditorial && { width: editorialColumnWidth }]}>
-      <ThemedText accessibilityRole="header" type="subtitle">Tu próxima lectura</ThemedText>
-      <ParchmentPanel style={styles.suggestionPanel}>
-        {suggestion ? <View style={styles.recommendation}>
-          <BookCover book={suggestion} style={[styles.suggestionCover, { width: suggestionCoverWidth, height: suggestionCoverWidth * 1.5 }]} />
-          <View style={[styles.readingCopy, styles.suggestionCopy]}>
-            <ThemedText style={styles.editorialText}>{suggestion.title.replace(/\.pdf$/i, '')}</ThemedText>
-            {suggestion.author ? <ThemedText type="small" themeColor="textSecondary">{suggestion.author}</ThemedText> : null}
-            <ThemedText type="small" themeColor="textSecondary">Una lectura pendiente por descubrir</ThemedText>
-            <View style={styles.recommendationActions}>
-              <Button title="Comenzar a leer" variant="secondary" size="small"
-                onPress={() => read(suggestion)} style={[styles.action, styles.recommendationAction, { backgroundColor: paper.homeActionSurface }]} />
-              <Image source={leavesArtwork} style={styles.recommendationLeaves} contentFit="contain" accessible={false} />
+      <View style={styles.heading}>
+        <ThemedText accessibilityRole="header" type="subtitle" style={compactPortrait && styles.phoneHeading}>
+          {emptyLibraryPortrait ? 'Empieza tu colección' : 'Tu próxima lectura'}
+        </ThemedText>
+        {emptyLibraryPortrait ? (
+          <Link href="/library" asChild>
+            <Button title="Ir a biblioteca" variant="ghost" size="small" hitSlop={2}
+              style={StyleSheet.flatten([styles.compactAction, styles.phoneTextLink])} />
+          </Link>
+        ) : null}
+      </View>
+      <ParchmentPanel style={[styles.suggestionPanel, panelStyle]} artworkOpacity={parchmentOpacity}>
+        {suggestion ? (
+          <View style={[styles.recommendation, compactPortrait && styles.phoneRecommendation]}>
+            <BookCover book={suggestion} style={[styles.suggestionCover, { width: compactPortrait ? 82 : suggestionCoverWidth, height: (compactPortrait ? 82 : suggestionCoverWidth) * 1.5 }]} />
+            <View style={[styles.readingCopy, styles.suggestionCopy, compactPortrait && { paddingVertical: 4 }]}>
+              <ThemedText style={editorialStyle} numberOfLines={2}>{suggestion.title.replace(/\.pdf$/i, '')}</ThemedText>
+              {suggestion.author ? <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>{suggestion.author}</ThemedText> : null}
+              <ThemedText type="small" themeColor="textSecondary">Una lectura pendiente por descubrir</ThemedText>
+              <View style={styles.recommendationActions}>
+                <Button title="Comenzar a leer" variant="secondary" size="small"
+                  onPress={() => read(suggestion)} style={[styles.action, styles.recommendationAction, compactPortrait && styles.phonePillAction, { backgroundColor: paper.homeActionSurface }]} />
+                {!compactPortrait && <Image source={leavesArtwork} style={styles.recommendationLeaves} contentFit="contain" accessible={false} />}
+              </View>
             </View>
           </View>
-        </View> : (
+        ) : emptyLibraryPortrait ? (
+          <View style={styles.phoneOnboarding}>
+            <View style={styles.phoneEmptyRow}>
+              <View style={[styles.phoneMascotBadge, { backgroundColor: paper.illustrationPlaceholder }]}>
+                <Image source={emptySuggestionArtwork} style={styles.phoneMascotImage} contentFit="contain" accessible={false} />
+              </View>
+              <View style={styles.phoneEmptyCopy}>
+                <ThemedText style={editorialStyle}>Tu próxima lectura vivirá aquí</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  Al importar un libro nuevo aparecerá listo para abrir en un toque.
+                </ThemedText>
+              </View>
+            </View>
+            <View style={[styles.phoneGuideRow, { borderTopColor: paper.divider }]}>
+              {[
+                { step: '1. Importa', detail: 'Tus PDF' },
+                { step: '2. Subraya', detail: 'Citas y notas' },
+                { step: '3. Racha', detail: 'Día a día' },
+              ].map((item) => (
+                <View key={item.step} style={[styles.phoneGuideStep, { backgroundColor: paper.surfaceElevated }]}>
+                  <ThemedText type="smallBold" style={{ color: paper.accent }}>{item.step}</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary" style={styles.phoneGuideDetail}>{item.detail}</ThemedText>
+                </View>
+              ))}
+            </View>
+          </View>
+        ) : compactPortrait ? (
+          <View style={styles.phoneEmptyStack}>
+            <View style={styles.phoneEmptyRow}>
+              <View style={[styles.phoneMascotBadge, { backgroundColor: paper.illustrationPlaceholder }]}>
+                <Image source={emptySuggestionArtwork} style={styles.phoneMascotImage} contentFit="contain" accessible={false} />
+              </View>
+              <View style={styles.phoneEmptyCopy}>
+                <ThemedText style={editorialStyle}>No tienes libros pendientes</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  Cuando importes un libro nuevo, aparecerá aquí.
+                </ThemedText>
+              </View>
+            </View>
+            <Button title="Importar PDF" variant="secondary" size="small" loading={importing}
+              onPress={() => void importBook()} style={[styles.action, styles.phonePillAction, { backgroundColor: paper.homeActionSurface }]} />
+          </View>
+        ) : (
           <View style={styles.recommendation}>
             <View style={[styles.readingCopy, styles.suggestionCopy]}>
-              <ThemedText style={styles.editorialText}>No tienes libros pendientes</ThemedText>
+              <ThemedText style={editorialStyle}>No tienes libros pendientes</ThemedText>
               <ThemedText type="small" themeColor="textSecondary">
                 Cuando importes un libro nuevo, aparecerá aquí.
               </ThemedText>
@@ -181,6 +247,64 @@ export default function HomeScreen() {
           </View>
         )}
       </ParchmentPanel>
+    </View>
+  ) : null;
+
+  const memorySection = showMemory ? (
+    <View style={[styles.section, pairedEditorial && { width: editorialColumnWidth }]}>
+      <ThemedText accessibilityRole="header" type="subtitle" style={compactPortrait && styles.phoneHeading}>Un recuerdo de lectura</ThemedText>
+      {memory && memoryBook ? (
+        <ParchmentPanel style={panelStyle} artworkOpacity={parchmentOpacity}>
+          <View style={styles.excerpt}>
+            {memory.quote ? <ThemedText accessible={false} themeColor="accentLavender" style={styles.quoteMark}>“</ThemedText> : null}
+            <ThemedText style={[editorialStyle, styles.excerptText, memory.quote && styles.quotation]} numberOfLines={4}>
+              {memory.quote ? memory.excerpt.replace(/\s+/g, ' ').trim() : memory.excerpt}
+            </ThemedText>
+          </View>
+          <ThemedText type="small" themeColor="textSecondary">
+            {memoryBook.title.replace(/\.pdf$/i, '')}{memory.page ? ` · Página ${memory.page}` : ''}
+          </ThemedText>
+          <ParchmentFooter>
+            {memory.page ? (
+              <Button title="Volver a la página" variant="ghost" size="small"
+                style={[compactPortrait && styles.phonePillAction, { backgroundColor: paper.homeActionSurface }]}
+                onPress={() => read(memoryBook, memory.page ?? undefined)} />
+            ) : (
+              <Link href={{ pathname: '/book/[id]', params: { id: memoryBook.id, returnTo: pathname } }} asChild>
+                <Button title="Ver ficha del libro" variant="ghost" size="small"
+                  style={compactPortrait ? styles.phonePillAction : undefined} />
+              </Link>
+            )}
+          </ParchmentFooter>
+        </ParchmentPanel>
+      ) : compactPortrait ? (
+        <ParchmentPanel style={[styles.suggestionPanel, panelStyle]} artworkOpacity={parchmentOpacity}>
+          <View style={styles.phoneEmptyRow}>
+            <View style={[styles.phoneMascotBadge, { backgroundColor: paper.homeActionSurface }]}>
+              <Image source={emptyMemoryArtwork} style={styles.phoneMascotImage} contentFit="contain" accessible={false} />
+            </View>
+            <View style={styles.phoneEmptyCopy}>
+              <ThemedText style={editorialStyle}>Aún sin recuerdos guardados</ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                Guarda un fragmento o una nota mientras lees y aparecerá aquí.
+              </ThemedText>
+            </View>
+          </View>
+        </ParchmentPanel>
+      ) : (
+        <ParchmentPanel style={styles.suggestionPanel}>
+          <View style={styles.recommendation}>
+            <View style={[styles.readingCopy, styles.suggestionCopy]}>
+              <ThemedText style={editorialStyle}>Aún no has guardado recuerdos</ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                Guarda un fragmento o una nota mientras lees y aparecerá aquí.
+              </ThemedText>
+            </View>
+            <Image source={emptyMemoryArtwork} style={styles.emptyRecommendationArtwork}
+              contentFit="contain" accessible={false} />
+          </View>
+        </ParchmentPanel>
+      )}
     </View>
   ) : null;
 
@@ -199,14 +323,33 @@ export default function HomeScreen() {
   return (
     <ScrollView style={{ backgroundColor: paper.background }} contentContainerStyle={styles.scroll}>
       <SurfaceScheme.Provider value="dark">
-        <View style={[styles.hero, wide && styles.heroWide, current && (sideBySide ? styles.heroReadingWide : styles.heroReading), { backgroundColor: night.background }]}>
-          <View pointerEvents="none" style={[styles.artworkFrame, wide && styles.artworkFrameWide]}>
-            <Image source={heroArtwork} contentFit="cover" contentPosition={sideBySide ? { top: '8%', left: '50%' } : 'center'}
+        <View style={[
+          styles.hero,
+          wide && styles.heroWide,
+          compactPortrait && (current ? styles.heroReadingPhone : styles.heroPhone),
+          !compactPortrait && current && (sideBySide ? styles.heroReadingWide : styles.heroReading),
+          { backgroundColor: night.background },
+        ]}>
+          <View pointerEvents="none" style={[styles.artworkFrame, wide && styles.artworkFrameWide, compactPortrait && styles.artworkFramePhone]}>
+            <Image source={heroArtwork} contentFit="cover"
+              contentPosition={compactPortrait ? { top: '12%', left: '50%' } : sideBySide ? { top: '8%', left: '50%' } : 'center'}
               style={StyleSheet.absoluteFill} accessible={false} />
-            <LinearGradient colors={[night.background, `${night.background}E6`, `${night.background}${current && !sideBySide ? '80' : '00'}`]}
-              locations={[0, 0.16, 0.62]} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }}
-              style={StyleSheet.absoluteFill} />
-            <LinearGradient colors={[`${night.background}00`, `${night.background}80`]} style={styles.artworkBottomFade} />
+            {compactPortrait ? (
+              <LinearGradient
+                colors={current
+                  ? [`${night.background}73`, `${night.background}CC`, `${night.background}F2`]
+                  : [`${night.background}66`, `${night.background}00`, `${night.background}BD`, night.background]}
+                locations={current ? [0, 0.45, 0.92] : [0, 0.25, 0.64, 0.94]}
+                start={{ x: 0.5, y: 0 }} end={{ x: 0.5, y: 1 }}
+                style={StyleSheet.absoluteFill} />
+            ) : (
+              <>
+                <LinearGradient colors={[night.background, `${night.background}E6`, `${night.background}${current && !sideBySide ? '80' : '00'}`]}
+                  locations={[0, 0.16, 0.62]} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }}
+                  style={StyleSheet.absoluteFill} />
+                <LinearGradient colors={[`${night.background}00`, `${night.background}80`]} style={styles.artworkBottomFade} />
+              </>
+            )}
           </View>
           <View pointerEvents="none" style={[styles.heroWave, wide && styles.heroWaveWide]}>
             <Image source={heroWave} contentFit="fill" tintColor={paper.accentLavender}
@@ -218,28 +361,66 @@ export default function HomeScreen() {
             <Image source={heroMagicLights} contentFit="contain"
               style={[styles.heroMagicLights, wide && styles.heroMagicLightsWide]} accessible={false} />
           </View>
-          <View style={styles.heroContent}>
-            <View style={[styles.heroCopy, current && !sideBySide && styles.heroCopyCompact]}>
-              <ThemedText accessibilityRole="header" type="title" style={sideBySide ? styles.greetingWide : styles.greeting}>Tu rincón de lectura</ThemedText>
+          <View style={[styles.heroContent, compactPortrait && { paddingHorizontal: inset, paddingTop: inset, paddingBottom: Spacing.five }]}>
+            <View style={[
+              styles.heroCopy,
+              compactPortrait && (current ? styles.heroCopyPhoneReading : styles.heroCopyPhoneEmpty),
+              !compactPortrait && current && !sideBySide && styles.heroCopyCompact,
+            ]}>
+              <ThemedText accessibilityRole="header" type="title" style={[
+                sideBySide ? styles.greetingWide : styles.greeting,
+                compactPortrait && (current ? styles.phoneGreeting : styles.phoneGreetingCentered),
+              ]}>Tu rincón de lectura</ThemedText>
               {current ? (
-                <View style={styles.resume}>
-                  <BookCover book={current} style={[styles.currentCover, sideBySide && styles.currentCoverWide]} />
-                  <View style={[styles.readingCopy, styles.currentCopy]}>
-                    <ThemedText type="small" themeColor="textSecondary">Continúa leyendo</ThemedText>
-                    <ThemedText accessibilityRole="header" style={styles.currentTitle} numberOfLines={2}>
-                      {current.title.replace(/\.pdf$/i, '')}
-                    </ThemedText>
-                    <ThemedText type="small" themeColor="textSecondary">
-                      {current.totalPages ? `Página ${current.currentPage} de ${current.totalPages} · ` : ''}
-                      {`${Math.round(current.readingProgress * 100)} % leído`}
-                    </ThemedText>
-                    <ProgressBar value={current.readingProgress} max={1} accessibilityLabel="Progreso de lectura" style={styles.currentProgress} />
+                compactPortrait ? (
+                  <View style={[styles.phoneResumeCard, { backgroundColor: `${night.backgroundSecondary}DE`, borderColor: night.border }]}>
+                    <View style={styles.phoneResumeRow}>
+                      <BookCover book={current} style={styles.currentCoverPhone} />
+                      <View style={[styles.readingCopy, styles.currentCopy]}>
+                        <ThemedText type="small" style={[styles.phoneEyebrow, { color: night.accentLavender }]}>Continúa leyendo</ThemedText>
+                        <ThemedText accessibilityRole="header" style={[styles.currentTitle, styles.phoneHeading]} numberOfLines={2}>
+                          {current.title.replace(/\.pdf$/i, '')}
+                        </ThemedText>
+                        <ThemedText type="small" themeColor="textSecondary">
+                          {current.totalPages ? `Página ${current.currentPage} de ${current.totalPages} · ` : ''}
+                          {`${Math.round(current.readingProgress * 100)} % leído`}
+                        </ThemedText>
+                        <ProgressBar value={current.readingProgress} max={1} accessibilityLabel="Progreso de lectura" style={styles.phoneProgress} />
+                      </View>
+                    </View>
                     <Button title="Retomar lectura" size="small" hitSlop={2}
-                      onPress={() => read(current)} style={[styles.action, styles.compactAction]} />
+                      onPress={() => read(current)} style={styles.phoneResumeButton} />
                   </View>
-                </View>
+                ) : (
+                  <View style={[styles.resume, androidPortrait && styles.resumePortrait]}>
+                    <BookCover book={current} style={[styles.currentCover, sideBySide && styles.currentCoverWide]} />
+                    <View style={[styles.readingCopy, styles.currentCopy]}>
+                      <ThemedText type="small" themeColor="textSecondary">Continúa leyendo</ThemedText>
+                      <ThemedText accessibilityRole="header" style={styles.currentTitle} numberOfLines={2}>
+                        {current.title.replace(/\.pdf$/i, '')}
+                      </ThemedText>
+                      <ThemedText type="small" themeColor="textSecondary">
+                        {current.totalPages ? `Página ${current.currentPage} de ${current.totalPages} · ` : ''}
+                        {`${Math.round(current.readingProgress * 100)} % leído`}
+                      </ThemedText>
+                      <ProgressBar value={current.readingProgress} max={1} accessibilityLabel="Progreso de lectura" style={styles.currentProgress} />
+                      <Button title="Retomar lectura" size="small" hitSlop={2}
+                        onPress={() => read(current)} style={[styles.action, styles.compactAction]} />
+                    </View>
+                  </View>
+                )
               ) : !loading && !loadError && books.length === 0 ? (
-                <Button title="Importar PDF" loading={importing} onPress={() => void importBook()} style={styles.action} />
+                compactPortrait ? (
+                  <View style={styles.phoneEmptyHeroActions}>
+                    <ThemedText type="small" themeColor="textSecondary" style={styles.phoneHeroSubtitle}>
+                      Guarda tus libros, notas y fragmentos favoritos
+                    </ThemedText>
+                    <Button title="Importar primer PDF" loading={importing} onPress={() => void importBook()}
+                      style={styles.phonePrimaryAction} />
+                  </View>
+                ) : (
+                  <Button title="Importar PDF" loading={importing} onPress={() => void importBook()} style={styles.action} />
+                )
               ) : null}
             </View>
           </View>
@@ -247,17 +428,12 @@ export default function HomeScreen() {
       </SurfaceScheme.Provider>
 
       <SurfaceScheme.Provider value="light">
-        <View style={styles.content}>
+        <View style={[styles.content, compactPortrait && { padding: inset, gap: Spacing.four }]}>
           {loading && !books.length ? <ActivityIndicator color={paper.accent} accessibilityLabel="Cargando libros" /> : null}
           {loadError ? (
             <View style={styles.section}>
               <ThemedText accessibilityRole="alert" themeColor="error">No se pudo actualizar la colección.</ThemedText>
               <Button title="Reintentar" variant="secondary" onPress={() => void loadBooks()} style={styles.action} />
-            </View>
-          ) : null}
-          {!loading && !loadError && books.length === 0 ? (
-            <View style={[styles.emptyIllustration, { backgroundColor: paper.illustrationPlaceholder }]}>
-              <ThemedText type="small" themeColor="accentLavender">Ilustración pendiente · HyggeWick junto a un libro cerrado, con luz cálida y fondo transparente.</ThemedText>
             </View>
           ) : null}
           {openNotice ? <ThemedText accessibilityRole="alert" themeColor="error">{openNotice}</ThemedText> : null}
@@ -266,9 +442,9 @@ export default function HomeScreen() {
               {shelf.length ? (
                 <View style={[styles.section, pairedShelf && styles.shelfColumn]}>
                   <View style={styles.heading}>
-                    <ThemedText accessibilityRole="header" type="subtitle">Libros recientes</ThemedText>
+                    <ThemedText accessibilityRole="header" type="subtitle" style={compactPortrait && styles.phoneHeading}>Libros recientes</ThemedText>
                     <View style={styles.shelfActions}>
-                      {lastShelfPage > 0 ? (
+                      {!compactPortrait && lastShelfPage > 0 ? (
                         <View style={styles.shelfPagination}>
                           <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">
                             {firstVisibleBook + 1}–{Math.min(firstVisibleBook + booksPerPage, shelf.length)} de {shelf.length}
@@ -283,32 +459,44 @@ export default function HomeScreen() {
                       ) : null}
                       <Link href="/library" asChild>
                         <Button title="Ver biblioteca" variant="ghost" size="small" hitSlop={2}
-                          style={StyleSheet.flatten([styles.compactAction, { backgroundColor: paper.surfaceElevated }])} />
+                          style={StyleSheet.flatten([styles.compactAction, compactPortrait && styles.phonePillAction, { backgroundColor: paper.surfaceElevated }])} />
                       </Link>
                     </View>
                   </View>
-                  <ScrollView ref={shelfScroll} horizontal pagingEnabled snapToInterval={shelfWidth}
-                    decelerationRate="fast" disableIntervalMomentum showsHorizontalScrollIndicator={false}
-                    scrollEnabled={lastShelfPage > 0}
-                    onContentSizeChange={() => shelfScroll.current?.scrollTo({ x: visibleShelfPage * shelfWidth, animated: false })}
-                    onMomentumScrollEnd={({ nativeEvent }) => {
-                      const page = Math.round(nativeEvent.contentOffset.x / shelfWidth);
-                      setShelfPage(Math.max(0, Math.min(page, lastShelfPage)));
-                    }}>
-                    {shelfPages.map((pageBooks, page) => (
-                      <View key={page} style={[styles.shelf, { width: shelfWidth }]}
-                        accessibilityElementsHidden={page !== visibleShelfPage}
-                        importantForAccessibility={page === visibleShelfPage ? 'auto' : 'no-hide-descendants'}>
-                        {pageBooks.map((book) => (
-                          <Pressable key={book.id} accessibilityRole="button" accessibilityLabel={`Abrir ${book.title}`}
-                            onPress={() => read(book)} style={({ pressed }) => [styles.shelfItem, { width: shelfCardWidth }, pressed && styles.pressed]}>
-                            <BookCover book={book} />
-                            <ThemedText type="smallBold" numberOfLines={2}>{book.title.replace(/\.pdf$/i, '')}</ThemedText>
-                          </Pressable>
-                        ))}
-                      </View>
-                    ))}
-                  </ScrollView>
+                  {compactPortrait ? (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf}>
+                      {shelf.map((book) => (
+                        <Pressable key={book.id} accessibilityRole="button" accessibilityLabel={`Abrir ${book.title}`}
+                          onPress={() => read(book)} style={({ pressed }) => [styles.shelfItem, { width: preferredShelfCardWidth }, pressed && styles.pressed]}>
+                          <BookCover book={book} />
+                          <ThemedText type="smallBold" numberOfLines={2}>{book.title.replace(/\.pdf$/i, '')}</ThemedText>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                  ) : (
+                    <ScrollView ref={shelfScroll} horizontal pagingEnabled snapToInterval={shelfWidth}
+                      decelerationRate="fast" disableIntervalMomentum showsHorizontalScrollIndicator={false}
+                      scrollEnabled={lastShelfPage > 0}
+                      onContentSizeChange={() => shelfScroll.current?.scrollTo({ x: visibleShelfPage * shelfWidth, animated: false })}
+                      onMomentumScrollEnd={({ nativeEvent }) => {
+                        const page = Math.round(nativeEvent.contentOffset.x / shelfWidth);
+                        setShelfPage(Math.max(0, Math.min(page, lastShelfPage)));
+                      }}>
+                      {shelfPages.map((pageBooks, page) => (
+                        <View key={page} style={[styles.shelf, { width: shelfWidth }]}
+                          accessibilityElementsHidden={page !== visibleShelfPage}
+                          importantForAccessibility={page === visibleShelfPage ? 'auto' : 'no-hide-descendants'}>
+                          {pageBooks.map((book) => (
+                            <Pressable key={book.id} accessibilityRole="button" accessibilityLabel={`Abrir ${book.title}`}
+                              onPress={() => read(book)} style={({ pressed }) => [styles.shelfItem, { width: shelfCardWidth }, pressed && styles.pressed]}>
+                              <BookCover book={book} />
+                              <ThemedText type="smallBold" numberOfLines={2}>{book.title.replace(/\.pdf$/i, '')}</ThemedText>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ))}
+                    </ScrollView>
+                  )}
                 </View>
               ) : null}
               {showWeek ? (
@@ -326,46 +514,17 @@ export default function HomeScreen() {
           ) : null}
           {showMemory || showSuggestion ? (
             <View style={[styles.editorialRow, pairedEditorial && styles.editorialRowWide]}>
-              {showMemory ? (
-                <View style={[styles.section, pairedEditorial && { width: editorialColumnWidth }]}>
-                  <ThemedText accessibilityRole="header" type="subtitle">Un recuerdo de lectura</ThemedText>
-                  {memory && memoryBook ? <ParchmentPanel>
-                    <View style={styles.excerpt}>
-                      {memory.quote ? <ThemedText accessible={false} themeColor="accentLavender" style={styles.quoteMark}>“</ThemedText> : null}
-                      <ThemedText style={[styles.editorialText, styles.excerptText, memory.quote && styles.quotation]} numberOfLines={4}>
-                        {memory.quote ? memory.excerpt.replace(/\s+/g, ' ').trim() : memory.excerpt}
-                      </ThemedText>
-                    </View>
-                    <ThemedText type="small" themeColor="textSecondary">
-                      {memoryBook.title.replace(/\.pdf$/i, '')}{memory.page ? ` · Página ${memory.page}` : ''}
-                    </ThemedText>
-                    <ParchmentFooter>
-                      {memory.page ? (
-                        <Button title="Volver a la página" variant="ghost" size="small" style={{ backgroundColor: paper.homeActionSurface }}
-                          onPress={() => read(memoryBook, memory.page ?? undefined)} />
-                      ) : (
-                        <Link href={{ pathname: '/book/[id]', params: { id: memoryBook.id, returnTo: pathname } }} asChild>
-                          <Button title="Ver ficha del libro" variant="ghost" size="small" />
-                        </Link>
-                      )}
-                    </ParchmentFooter>
-                  </ParchmentPanel> : (
-                    <ParchmentPanel style={styles.suggestionPanel}>
-                      <View style={styles.recommendation}>
-                        <View style={[styles.readingCopy, styles.suggestionCopy]}>
-                          <ThemedText style={styles.editorialText}>Aún no has guardado recuerdos</ThemedText>
-                          <ThemedText type="small" themeColor="textSecondary">
-                            Guarda un fragmento o una nota mientras lees y aparecerá aquí.
-                          </ThemedText>
-                        </View>
-                        <Image source={emptyMemoryArtwork} style={styles.emptyRecommendationArtwork}
-                          contentFit="contain" accessible={false} />
-                      </View>
-                    </ParchmentPanel>
-                  )}
-                </View>
-              ) : null}
-              {suggestionSection}
+              {emptyLibraryPortrait ? (
+                <>
+                  {suggestionSection}
+                  {memorySection}
+                </>
+              ) : (
+                <>
+                  {memorySection}
+                  {suggestionSection}
+                </>
+              )}
             </View>
           ) : null}
         </View>
@@ -378,13 +537,16 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 1 },
   hero: { minHeight: 184, paddingBottom: Spacing.two, justifyContent: 'center', zIndex: 1 },
   heroWide: { minHeight: 218, paddingBottom: Spacing.three },
+  heroPhone: { minHeight: 300, justifyContent: 'flex-end', paddingBottom: Spacing.two },
   heroReading: { minHeight: 254 + resumeOffset, paddingBottom: Spacing.four },
+  heroReadingPhone: { minHeight: 292, justifyContent: 'flex-end', paddingBottom: Spacing.three },
   heroReadingWide: { minHeight: 304 + resumeOffset, paddingBottom: Spacing.six },
   artworkFrame: {
     position: 'absolute', right: 0, top: 0, bottom: 0, width: '74%',
     borderTopLeftRadius: 84, borderBottomLeftRadius: 84, borderCurve: 'continuous', overflow: 'hidden',
   },
   artworkFrameWide: { width: '64%', borderTopLeftRadius: 104, borderBottomLeftRadius: 104 },
+  artworkFramePhone: { left: 0, width: '100%', borderTopLeftRadius: 0, borderBottomLeftRadius: 0 },
   artworkBottomFade: { position: 'absolute', right: 0, bottom: 0, left: 0, height: '18%' },
   heroWave: { position: 'absolute', left: 0, right: 0, bottom: -1, height: 30 },
   heroWaveWide: { height: 50 },
@@ -394,8 +556,36 @@ const styles = StyleSheet.create({
   heroMagicLightsWide: { right: '3%', bottom: -24, width: '64%', maxWidth: 760 },
   heroContent: { width: '100%', maxWidth: homeMaxWidth, alignSelf: 'center', padding: Spacing.four },
   heroCopy: { gap: Spacing.four, width: '57%' },
+  heroCopyPhoneEmpty: { width: '100%', alignItems: 'center', gap: Spacing.two, paddingTop: 112 },
+  heroCopyPhoneReading: { width: '100%', gap: Spacing.two + Spacing.one, paddingTop: Spacing.one },
   heroCopyCompact: { width: '100%' },
+  resumePortrait: { marginLeft: 0, marginTop: Spacing.one },
   resume: { flexDirection: 'row', gap: Spacing.three, alignItems: 'center', marginTop: resumeOffset, marginLeft: resumeOffset },
+  phoneGreeting: { fontSize: 23, lineHeight: 30 },
+  phoneGreetingCentered: { fontSize: 25, lineHeight: 32, textAlign: 'center' },
+  phoneEmptyHeroActions: { width: '100%', alignItems: 'center', gap: Spacing.three },
+  phoneHeroSubtitle: { textAlign: 'center', maxWidth: 280 },
+  phonePrimaryAction: { alignSelf: 'center', borderRadius: Radii.pill, paddingHorizontal: Spacing.five, minWidth: 210 },
+  phoneResumeCard: { width: '100%', borderRadius: Radii.large, borderCurve: 'continuous', borderWidth: 1, padding: Spacing.three, gap: Spacing.three },
+  phoneResumeRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
+  phoneEyebrow: { fontSize: 11, lineHeight: 14, textTransform: 'uppercase', letterSpacing: 0.6, fontWeight: '600' },
+  currentCoverPhone: { width: 66 },
+  phoneProgress: { width: '100%' },
+  phoneResumeButton: { width: '100%', borderRadius: Radii.pill },
+  phoneHeading: { fontSize: 19, lineHeight: 26 },
+  phoneEditorial: { fontSize: 16, lineHeight: 23 },
+  phonePanel: { paddingHorizontal: Spacing.four, paddingVertical: Spacing.three + Spacing.one },
+  phoneTextLink: { borderWidth: 0, backgroundColor: 'transparent', paddingHorizontal: Spacing.one },
+  phonePillAction: { borderRadius: Radii.pill, paddingHorizontal: Spacing.three + Spacing.one },
+  phoneOnboarding: { gap: Spacing.three },
+  phoneEmptyStack: { gap: Spacing.three },
+  phoneEmptyRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
+  phoneMascotBadge: { width: 52, height: 52, borderRadius: Radii.medium, borderCurve: 'continuous', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  phoneMascotImage: { width: 44, height: 44 },
+  phoneEmptyCopy: { flex: 1, minWidth: 0, gap: 2 },
+  phoneGuideRow: { flexDirection: 'row', gap: Spacing.two, paddingTop: Spacing.two + Spacing.one, borderTopWidth: StyleSheet.hairlineWidth },
+  phoneGuideStep: { flex: 1, minWidth: 0, borderRadius: Radii.medium, borderCurve: 'continuous', paddingVertical: Spacing.two, paddingHorizontal: Spacing.one, alignItems: 'center', gap: 2 },
+  phoneGuideDetail: { fontSize: 11, lineHeight: 14, textAlign: 'center' },
   greeting: { ...Typography.title },
   greetingWide: { ...Typography.display },
   content: { width: '100%', maxWidth: homeMaxWidth, alignSelf: 'center', padding: Spacing.four, gap: Spacing.five },
@@ -404,14 +594,13 @@ const styles = StyleSheet.create({
   shelfRowWide: { flexDirection: 'row', alignItems: 'flex-start' },
   shelfColumn: { flex: shelfShare, minWidth: 0 },
   weekColumn: { flex: 1 - shelfShare, minWidth: 0 },
-  emptyIllustration: { borderRadius: Radii.large, padding: Spacing.four },
   editorialRow: { gap: Spacing.four },
   editorialRowWide: { flexDirection: 'row', alignItems: 'stretch' },
   parchment: { flexGrow: 1, padding: Spacing.four, gap: Spacing.two },
-  parchmentArtwork: { opacity: 0.7 },
   parchmentFooter: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', marginTop: 'auto', gap: Spacing.one },
   leaves: { width: 74, height: 46, marginLeft: 'auto', opacity: 0.58 },
   suggestionPanel: { paddingVertical: 0 },
+  phoneRecommendation: { minHeight: 124, gap: 10 },
   recommendation: { flexGrow: 1, minHeight: 164, flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
   emptyRecommendationArtwork: { width: '40%', maxWidth: 152, aspectRatio: 1, marginVertical: Spacing.two + Spacing.one },
   suggestionCover: { flexShrink: 0, marginVertical: Spacing.three },

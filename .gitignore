@@ -88,3 +88,5 @@ documents.json
 
 # Android signing keys
 *.keystore
+
+/public/canvaskit.wasm

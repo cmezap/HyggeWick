@@ -1,40 +1,45 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, ThemeProvider, usePathname } from 'expo-router';
 import { useFonts } from 'expo-font';
-import { Image } from 'expo-image';
 import * as SplashScreen from 'expo-splash-screen';
-import { ActivityIndicator, StyleSheet, View, useColorScheme } from 'react-native';
+import { useCallback, useState } from 'react';
+import { StyleSheet, View, useColorScheme } from 'react-native';
 
+import { ShelfWidgetProvider } from '@/components/shelf-widget';
 import AppTabs from '@/components/app-tabs';
 import { AppViewportProvider } from '@/components/app-viewport';
-import { Colors, Spacing } from '@/theme';
+import { LaunchReady, LaunchScene } from '@/components/launch-scene';
+import { Colors } from '@/theme';
 import { EditorialFontsReady } from '@/theme/typography';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
-const launchArtwork = require('../../assets/images/Hyggewick_icon.png');
-
 export default function TabLayout() {
   const colorScheme = useColorScheme();
+  const pathname = usePathname();
   const [fontsLoaded, fontError] = useFonts({
     Literata: require('../../assets/fonts/literata/Literata_600SemiBold.ttf'),
     DMSans: require('../../assets/fonts/dm-sans/DMSans_400Regular.ttf'),
     DMSansSemibold: require('../../assets/fonts/dm-sans/DMSans_600SemiBold.ttf'),
   });
-  const waitingForFonts = !fontsLoaded && !fontError;
+  const [launching, setLaunching] = useState(true);
+  const [homeReady, setHomeReady] = useState(false);
+  const markHomeReady = useCallback(() => setHomeReady(true), []);
+  const finishLaunch = useCallback(() => setLaunching(false), []);
 
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <EditorialFontsReady.Provider value={fontsLoaded}>
         <View style={styles.root} onLayout={() => { void SplashScreen.hideAsync().catch(() => {}); }}>
-          <View style={styles.root} importantForAccessibility={waitingForFonts ? 'no-hide-descendants' : 'auto'}>
-            <AppViewportProvider><AppTabs /></AppViewportProvider>
+          <View style={styles.root} pointerEvents={launching ? 'none' : 'auto'} accessibilityElementsHidden={launching}
+            importantForAccessibility={launching ? 'no-hide-descendants' : 'auto'}>
+            <LaunchReady.Provider value={markHomeReady}>
+              <ShelfWidgetProvider ready={!launching}>
+                <AppViewportProvider><AppTabs /></AppViewportProvider>
+              </ShelfWidgetProvider>
+            </LaunchReady.Provider>
           </View>
-          {waitingForFonts ? (
-            <View style={styles.launch} accessibilityLabel="Cargando HyggeWick" accessible>
-              <Image source={launchArtwork} style={styles.artwork} contentFit="contain" accessible={false} />
-              <ActivityIndicator style={styles.indicator} color={Colors.dark.accent} />
-            </View>
-          ) : null}
+          {launching && <LaunchScene fontsReady={fontsLoaded || !!fontError}
+            homeReady={pathname !== '/' || homeReady} onFinish={finishLaunch} />}
         </View>
       </EditorialFontsReady.Provider>
     </ThemeProvider>
@@ -42,8 +47,5 @@ export default function TabLayout() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  launch: { ...StyleSheet.absoluteFill, backgroundColor: Colors.dark.background, alignItems: 'center', justifyContent: 'center' },
-  artwork: { width: 136, height: 136 },
-  indicator: { position: 'absolute', top: '50%', marginTop: 68 + Spacing.three },
+  root: { flex: 1, backgroundColor: Colors.dark.background },
 });

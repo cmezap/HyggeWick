@@ -3,16 +3,18 @@ import { pickPdf } from '@/features/library/pick-pdf';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useFocusEffect, useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator, Alert, BackHandler, FlatList, Pressable, StyleSheet, TextInput, View,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { BookCategoryIcon, BookCategorySheet } from '@/components/book-category-sheet';
 import { BookCover } from '@/components/book-cover';
+import { useShelfWidget } from '@/components/shelf-widget';
 import { LibraryShelfRow } from '@/components/library-shelf';
 import { ReadingStateIcon, readingStateOptions } from '@/components/reading-state-icon';
 import { ShelfMenu, type ShelfMenuAction, type ShelfMenuPlacement } from '@/components/shelf-menu';
@@ -38,7 +40,7 @@ import {
 } from '@/features/library/shelf-layout';
 import { seriesKey } from '@/features/library/shelf-series';
 
-type SortMode = 'recent' | 'title-asc' | 'title-desc' | 'opened';
+import { sortLibrary, type SortMode } from '@/features/library/widget-pages';
 type FilterMode = 'all' | 'favorites';
 type CategoryPicker = { book: Book | null };
 type ShelfLayouts = Partial<Record<ShelfKey, ShelfLayout>>;
@@ -81,6 +83,25 @@ function friendlyError(error: unknown) {
   return 'No se pudo completar la acción. Inténtalo de nuevo.';
 }
 
+const favoriteFlame = require('../../assets/images/favorite-flame.png');
+
+function FavoriteFlame({ lit }: { lit: boolean }) {
+  const theme = useTheme();
+  const reducedMotion = useReducedMotion();
+  return (
+    <View style={styles.favoriteIcon} pointerEvents="none">
+      <Image source={favoriteFlame} style={StyleSheet.absoluteFill} tintColor={theme.textMuted} accessible={false} />
+      <Animated.View style={[StyleSheet.absoluteFill, {
+        opacity: lit ? 1 : 0.14,
+        transitionProperty: 'opacity',
+        transitionDuration: reducedMotion ? 0 : 220,
+      }]}>
+        <Image source={favoriteFlame} style={StyleSheet.absoluteFill} accessible={false} />
+      </Animated.View>
+    </View>
+  );
+}
+
 function ReadingStateTrigger({ book, open, width }: { book: Book; open: (book: Book, anchor: ViewInstance) => void; width: number }) {
   const theme = useTheme();
   const anchor = useRef<ViewInstance>(null);
@@ -98,13 +119,15 @@ export default function LibraryScreen() {
   const theme = useTheme();
   const router = useRouter();
 
-  const { tabContentWidth: effectiveWidth } = useAppViewport();
+  const { tabContentWidth: effectiveWidth, androidPortrait, compactPortrait, fontScale } = useAppViewport();
 
   const isWide = effectiveWidth >= 600;
-  const { columns, cellWidth, cellHorizontalPadding, gridHorizontalMargin } = getLibraryGridLayout(effectiveWidth);
+  const { columns, cellWidth, cellHorizontalPadding, gridHorizontalMargin } = getLibraryGridLayout(effectiveWidth, androidPortrait);
   const coverInset = gridHorizontalMargin + cellHorizontalPadding;
   const coverSpan = Math.max(0, columns * cellWidth - 2 * cellHorizontalPadding);
-  const actionWidth = Math.max(20, Math.min(36, Math.floor((cellWidth - 2 * cellHorizontalPadding - 4) / 3)));
+  const actionCount = androidPortrait ? 4 : 3;
+  const actionSpace = cellWidth - 2 * cellHorizontalPadding - (actionCount - 1) * 2;
+  const actionWidth = Math.max(20, Math.min(36, Math.floor(actionSpace / actionCount)));
   const actionStyle = [styles.compactIcon, { width: actionWidth }];
 
   const [books, setBooks] = useState<Book[]>([]);
@@ -113,6 +136,14 @@ export default function LibraryScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortMode>('recent');
+  const openWidget = useShelfWidget();
+  const { widget } = useLocalSearchParams<{ widget?: string }>();
+  const widgetWidth = Math.max(360, Math.min(860, Math.round(coverSpan)));
+  useEffect(() => {
+    if (!openWidget || !widget || !Number.isSafeInteger(Number(widget)) || Number(widget) <= 0) return;
+    openWidget({ id: Number(widget), sort, compact: !isWide, width: widgetWidth });
+    router.setParams({ widget: undefined });
+  }, [isWide, openWidget, router, sort, widget, widgetWidth]);
   const [filter, setFilter] = useState<FilterMode>('all');
   const [viewPreferences, setViewPreferences] = useState<LibraryViewPreferences | null>(null);
   const { viewMode, shelfGrouping, cabinetDecorations } = viewPreferences ?? DEFAULT_LIBRARY_VIEW_PREFERENCES;
@@ -257,14 +288,7 @@ export default function LibraryScreen() {
     return () => { clearInterval(interval); clearTimeout(timeout); };
   }, [pendingRemoval, finishRemoval]);
 
-  const sortedBooks = useMemo(() => {
-    return [...books].sort((a, b) => {
-      if (sort === 'title-asc') return a.title.localeCompare(b.title, 'es', { sensitivity: 'base' });
-      if (sort === 'title-desc') return b.title.localeCompare(a.title, 'es', { sensitivity: 'base' });
-      if (sort === 'opened') return (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? '') || b.dateAdded.localeCompare(a.dateAdded);
-      return b.dateAdded.localeCompare(a.dateAdded);
-    });
-  }, [books, sort]);
+  const sortedBooks = useMemo(() => sortLibrary(books, sort), [books, sort]);
 
   const visibleBooks = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -485,7 +509,7 @@ export default function LibraryScreen() {
           <BookCover book={item} favorite={item.isFavorite} />
 
           {/* Title – max 2 lines */}
-          <ThemedText numberOfLines={2} ellipsizeMode="tail" style={styles.bookTitle}>{item.title.replace(/\.pdf$/i, '')}</ThemedText>
+          <ThemedText numberOfLines={2} ellipsizeMode="tail" style={[styles.bookTitle, androidPortrait && { height: Math.ceil(32 * fontScale) }]}>{item.title.replace(/\.pdf$/i, '')}</ThemedText>
 
           {/* Author slot */}
           {item.author ? (
@@ -508,7 +532,7 @@ export default function LibraryScreen() {
         </View>
 
         {/* Actions row */}
-        <View style={styles.bookActions}>
+        <View style={[styles.bookActions, androidPortrait && { justifyContent: 'space-between' }]}>
           <IconButton
             style={actionStyle}
             accessibilityLabel={item.isFavorite ? `Quitar ${item.title} de favoritos` : `Añadir ${item.title} a favoritos`}
@@ -537,7 +561,7 @@ export default function LibraryScreen() {
               size={19} tintColor={theme.textSecondary} />}
           />
           {item.readingTimeSeconds > 0 ? (
-            <ThemedText style={styles.readingTimeBadge} themeColor="textMuted" numberOfLines={1}>
+            <ThemedText style={[styles.readingTimeBadge, androidPortrait && { width: '100%' }]} themeColor="textMuted" numberOfLines={1}>
               {formatReadingTime(item.readingTimeSeconds, true)}
             </ThemedText>
           ) : null}
@@ -550,10 +574,7 @@ export default function LibraryScreen() {
   const sortLabel = sort === 'recent' ? 'Más recientes' : sort === 'title-asc' ? 'Título A–Z' : sort === 'title-desc' ? 'Título Z–A' : 'Última apertura';
   const cycleSort = () => setSort((s) => s === 'recent' ? 'title-asc' : s === 'title-asc' ? 'title-desc' : s === 'title-desc' ? 'opened' : 'recent');
 
-  const FILTERS: { value: FilterMode; label: string }[] = [
-    { value: 'all', label: 'Todos' },
-    { value: 'favorites', label: 'Favoritos' },
-  ];
+  const favoritesOnly = filter === 'favorites';
 
   // ─── Hero header ─────────────────────────────────────────────────────────────
   const heroSection = (
@@ -583,7 +604,7 @@ export default function LibraryScreen() {
       </View>
 
       <View style={[styles.heroCopy, !isWide && styles.heroCopyCompact]}>
-        <ThemedText type="title" accessibilityRole="header" style={!isWide && Typography.title}>Biblioteca</ThemedText>
+        <ThemedText type="title" accessibilityRole="header" style={[!isWide && Typography.title, compactPortrait && styles.phoneTitle]}>Biblioteca</ThemedText>
         <View style={[styles.heroActions, !isWide && styles.heroActionsCompact]}>
           {!loading || books.length > 0 ? (
             <ThemedText type="small" themeColor="textSecondary">
@@ -603,61 +624,63 @@ export default function LibraryScreen() {
   );
 
   // ─── Controls (search + filters + sort) ─────────────────────────────────────
+  const sortButton = books.length > 0 ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Cambiar orden de los libros · ${sortLabel}`}
+        style={[styles.sortControl, compactPortrait && styles.phoneFilter, { borderColor: theme.border }]}
+        onPress={cycleSort}
+      >
+        <SymbolView name={{ ios: 'arrow.up.arrow.down', android: 'sort', web: 'sort' }} size={14} tintColor={theme.accentLavender} />
+        <ThemedText type="small" themeColor="textSecondary" style={[styles.categoryLabel, compactPortrait && styles.phoneLabel]}>{sortLabel}</ThemedText>
+      </Pressable>
+  ) : null;
   const controls = viewPreferences && (!loading || books.length > 0) ? (
     <View style={styles.controlsBlock}>
       {/* Search */}
-      {books.length > 0 ? <View style={[styles.searchWrap, { backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]}>
-        <SymbolView name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }} size={17} tintColor={theme.textMuted} />
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Buscar por título, archivo o autor"
-          placeholderTextColor={theme.textMuted}
-          accessibilityLabel="Buscar libros"
-          returnKeyType="search"
-          style={[styles.searchInput, { color: theme.text }]}
-        />
-        {query ? (
-          <IconButton
-            accessibilityLabel="Limpiar búsqueda"
-            variant="subtle"
-            onPress={() => setQuery('')}
-            icon={<SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={16} tintColor={theme.textSecondary} />}
-          />
-        ) : null}
-      </View> : null}
+      {books.length > 0 ? (
+        <View style={styles.searchRow}>
+          <View style={[styles.searchWrap, styles.searchField, { backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]}>
+            <SymbolView name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }} size={17} tintColor={theme.textMuted} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder={compactPortrait ? "Buscar libros" : "Buscar por título, archivo o autor"}
+              placeholderTextColor={theme.textMuted}
+              accessibilityLabel="Buscar libros"
+              returnKeyType="search"
+              style={[styles.searchInput, { color: theme.text }]}
+            />
+            {query ? (
+              <IconButton
+                accessibilityLabel="Limpiar búsqueda"
+                variant="subtle"
+                onPress={() => setQuery('')}
+                icon={<SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={16} tintColor={theme.textSecondary} />}
+              />
+            ) : null}
+          </View>
+          <Pressable
+            accessibilityRole="togglebutton"
+            accessibilityLabel="Solo favoritos"
+            accessibilityState={{ checked: favoritesOnly }}
+            onPress={() => setFilter(current => current === 'favorites' ? 'all' : 'favorites')}
+            style={({ pressed }) => [styles.favoriteFilter, pressed && styles.favoritePressed]}>
+            <FavoriteFlame lit={favoritesOnly} />
+          </Pressable>
+        </View>
+      ) : null}
 
       {/* Filter pills + sort */}
-      <View style={styles.controlRow}>
-        <View style={styles.pills}>
-          {books.length > 0 ? FILTERS.map(({ value, label }) => (
-            <Pressable
-              key={value}
-              onPress={() => setFilter(value)}
-              style={[
-                styles.pill,
-                {
-                  backgroundColor: filter === value ? theme.surfaceSelected : 'transparent',
-                  borderColor: filter === value ? theme.borderEmphasized : theme.border,
-                },
-              ]}
-            >
-              <ThemedText
-                type="small"
-                style={{ color: filter === value ? theme.accentLavender : theme.textSecondary, fontWeight: filter === value ? '700' : '500' }}
-              >
-                {label}
-              </ThemedText>
-            </Pressable>
-          )) : null}
-
+      <View style={[styles.controlRow, compactPortrait && styles.phoneControls]}>
+        <View style={[styles.pills, compactPortrait && styles.phoneFilters]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={categoryFilter ? `Filtrar por categoría · ${categoryFilter.name}` : 'Categorías'}
             onPress={() => setCategoryPicker({ book: null })}
             style={[
               styles.pill,
-              styles.categoryPill,
+              styles.categoryPill, compactPortrait && books.length > 0 && styles.phoneFilter,
               {
                 borderColor: categoryFilter ? theme.borderEmphasized : theme.border,
                 backgroundColor: categoryFilter ? theme.surfaceSelected : 'transparent',
@@ -665,25 +688,16 @@ export default function LibraryScreen() {
             ]}
           >
             <BookCategoryIcon assigned={categoryFilter !== null} size={15} color={theme.accentLavender} />
-            <ThemedText type="small" themeColor={categoryFilter ? 'accentLavender' : 'textSecondary'} numberOfLines={1} style={styles.categoryLabel}>
+            <ThemedText type="small" themeColor={categoryFilter ? 'accentLavender' : 'textSecondary'} numberOfLines={1} style={[styles.categoryLabel, compactPortrait && styles.phoneLabel]}>
               {categoryFilter?.name ?? 'Categorías'}
             </ThemedText>
           </Pressable>
+          {compactPortrait && sortButton}
         </View>
 
-        <View style={styles.displayControls}>
-          {books.length > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Cambiar orden de los libros · ${sortLabel}`}
-              style={[styles.sortControl, { borderColor: theme.border }]}
-              onPress={cycleSort}
-            >
-              <SymbolView name={{ ios: 'arrow.up.arrow.down', android: 'sort', web: 'sort' }} size={14} tintColor={theme.accentLavender} />
-              <ThemedText type="small" themeColor="textSecondary" style={styles.categoryLabel}>{sortLabel}</ThemedText>
-            </Pressable>
-          ) : null}
-          <View style={[styles.viewModes, { borderColor: theme.border }]}>
+        <View style={[styles.displayControls, compactPortrait && styles.phoneDisplay]}>
+          {!compactPortrait && sortButton}
+          <View style={[styles.viewModes, { borderColor: theme.border }, compactPortrait && [styles.phoneModes, { backgroundColor: theme.backgroundSecondary }]]}>
             {viewModes.map(({ mode, label, icon }) => {
               const selected = viewMode === mode;
               return (
@@ -692,19 +706,19 @@ export default function LibraryScreen() {
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
                   onPress={() => { setStateMenu(null); changeViewPreferences({ viewMode: mode }); }}
-                  style={[styles.viewMode, selected && { backgroundColor: theme.surfaceSelected }]}
+                  style={[styles.viewMode, compactPortrait && styles.phoneMode, selected && { backgroundColor: theme.surfaceSelected }]}
                 >
                   <SymbolView name={icon} size={15} tintColor={selected ? theme.accentLavender : theme.textSecondary} accessible={false} />
-                  <ThemedText type={selected ? 'smallBold' : 'small'} themeColor={selected ? 'accentLavender' : 'textSecondary'} style={styles.categoryLabel}>{label}</ThemedText>
+                  <ThemedText type={selected ? 'smallBold' : 'small'} themeColor={selected ? 'accentLavender' : 'textSecondary'} style={[styles.categoryLabel, compactPortrait && styles.phoneLabel]}>{label}</ThemedText>
                 </Pressable>
               );
             })}
           </View>
         </View>
       </View>
-      {viewMode === 'shelves' ? (
+      {viewMode === 'shelves' && (!compactPortrait || books.length > 0) ? (
         <View style={styles.groupingRow}>
-          <ThemedText type="small" themeColor="textSecondary">Agrupar por</ThemedText>
+          {!compactPortrait && <ThemedText type="small" themeColor="textSecondary">Agrupar por</ThemedText>}
           {shelfGroupingOptions.map(({ value, label }) => {
             const selected = value === shelfGrouping;
             return (
@@ -714,23 +728,35 @@ export default function LibraryScreen() {
                 accessibilityLabel={`Agrupar estantes por ${label.toLocaleLowerCase('es')}`}
                 accessibilityState={{ selected }}
                 onPress={() => changeViewPreferences({ shelfGrouping: value })}
-                style={[styles.pill, {
+                style={[styles.pill, compactPortrait && styles.phoneChip, {
                   borderColor: selected ? theme.borderEmphasized : theme.border,
                   backgroundColor: selected ? theme.surfaceSelected : 'transparent',
                 }]}
               >
                 <ThemedText type={selected ? 'smallBold' : 'small'} themeColor={selected ? 'accentLavender' : 'textSecondary'}>
-                  {label}
+                  {compactPortrait && value === 'reading-state' ? 'Estado' : label}
                 </ThemedText>
               </Pressable>
             );
           })}
+          {openWidget && !shelfError && allShelves.length > 0 && (
+            <Pressable accessibilityRole="button" accessibilityLabel="Añadir estante como widget"
+              disabled={savingShelves.size > 0 || Object.keys(shelfDrafts).length > 0}
+              onPress={() => openWidget({ id: 0, sort, compact: !isWide, width: widgetWidth })}
+              style={[styles.pill, styles.categoryPill, compactPortrait && styles.phoneChip, {
+                borderColor: theme.borderEmphasized, opacity: savingShelves.size || Object.keys(shelfDrafts).length ? .5 : 1,
+              }]}>
+              <SymbolView name={{ ios: 'square.grid.2x2', android: 'widgets', web: 'widgets' }}
+                size={16} tintColor={theme.accentLavender} accessible={false} />
+              <ThemedText type="smallBold" themeColor="accentLavender">Widget</ThemedText>
+            </Pressable>
+          )}
           {!shelfError && allShelves.length > 0 ? (
             <Pressable
               accessibilityRole="button"
               disabled={savingShelves.size > 0}
               onPress={() => setDecorationPicker(true)}
-              style={[styles.pill, styles.categoryPill, styles.decorateControl, {
+              style={[styles.pill, styles.categoryPill, styles.decorateControl, compactPortrait && styles.phoneChip, {
                 backgroundColor: theme.surfaceSelected, borderColor: theme.borderEmphasized,
                 opacity: savingShelves.size > 0 ? 0.6 : 1,
               }]}
@@ -743,7 +769,7 @@ export default function LibraryScreen() {
         </View>
       ) : null}
       {viewMode === 'shelves' && shelves.length > 0 && !shelfError ? (
-        <ThemedText type="small" themeColor="textMuted">
+        <ThemedText type="small" themeColor="textMuted" style={compactPortrait && Typography.caption}>
           {shelves.some(({ key }) => shelfDrafts[key])
             ? 'Mantén pulsado un libro, adorno o tirador de subsección antes de arrastrarlo.'
             : 'Mantén pulsado y arrastra un adorno para moverlo. Mantén pulsado un libro para ver sus opciones.'}
@@ -774,21 +800,31 @@ export default function LibraryScreen() {
 
   // ─── Empty / no-results states ───────────────────────────────────────────────
   const emptyLibrary = !loading && books.length === 0 ? (
-    <Surface variant="subtle" style={styles.emptyState}>
+    <Surface variant="subtle" style={[styles.emptyState, compactPortrait && [styles.phoneEmpty, { width: coverSpan }]]}>
       <View style={[styles.emptyIcon, { borderColor: theme.borderEmphasized }]}>
         <SymbolView name={{ ios: 'books.vertical', android: 'auto_stories', web: 'auto_stories' }} size={29} tintColor={theme.accentSoft} />
       </View>
-      <ThemedText type="subtitle" style={styles.emptyTitle}>Aún no hay libros en tus estantes</ThemedText>
-      <ThemedText themeColor="textSecondary" style={styles.emptyCopy}>Trae un PDF y encontrará aquí su lugar.</ThemedText>
+      <ThemedText type="subtitle" style={[styles.emptyTitle, compactPortrait && styles.phoneEmptyTitle]}>Aún no hay libros en tus estantes</ThemedText>
+      <ThemedText themeColor="textSecondary" style={[styles.emptyCopy, compactPortrait && Typography.label]}>Trae un PDF y encontrará aquí su lugar.</ThemedText>
       <Button title="Importar primer PDF" loading={importing} onPress={() => void handleImport()} />
     </Surface>
   ) : null;
 
   const noResults = books.length > 0 ? (
     <View style={styles.noResults}>
-      <ThemedText type="subtitle">{categoryFilter ? 'No hay libros que coincidan con los filtros' : 'No encontramos ese libro'}</ThemedText>
-      <ThemedText themeColor="textSecondary">Prueba otro término o limpia los filtros.</ThemedText>
-      <Button title="Limpiar búsqueda y filtros" variant="ghost" onPress={() => { setQuery(''); setFilter('all'); setCategoryFilter(null); }} />
+      {favoritesOnly && !categoryFilter && !query.trim() ? (
+        <>
+          <ThemedText type="subtitle" style={compactPortrait && styles.phoneEmptyTitle}>No tienes libros favoritos</ThemedText>
+          <ThemedText themeColor="textSecondary" style={styles.emptyCopy}>Toca el corazón de un libro para guardarlo aquí.</ThemedText>
+          <Button title="Ver todos los libros" variant="ghost" onPress={() => setFilter('all')} />
+        </>
+      ) : (
+        <>
+          <ThemedText type="subtitle">{categoryFilter ? 'No hay libros que coincidan con los filtros' : 'No encontramos ese libro'}</ThemedText>
+          <ThemedText themeColor="textSecondary">Prueba otro término o limpia los filtros.</ThemedText>
+          <Button title="Limpiar búsqueda y filtros" variant="ghost" onPress={() => { setQuery(''); setFilter('all'); setCategoryFilter(null); }} />
+        </>
+      )}
     </View>
   ) : <View />;
 
@@ -1022,8 +1058,24 @@ const styles = StyleSheet.create({
   heroActionsCompact: { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'flex-start', gap: Spacing.two },
 
   controlsBlock: { gap: Spacing.two },
+  phoneLabel: { fontSize: 13, lineHeight: 18, textAlign: 'center' },
+  phoneTitle: { fontSize: 25, lineHeight: 34 },
+  phoneControls: { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch' },
+  phoneFilters: { width: '100%', alignItems: 'center', gap: 6 },
+  phoneFilter: { flexBasis: '47%', flexGrow: 1, minWidth: 0, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 14 },
+  phoneChip: { paddingHorizontal: 10 },
+  phoneDisplay: { width: '100%', flexWrap: 'nowrap' },
+  phoneModes: { width: '100%', flexWrap: 'nowrap', padding: 3, borderRadius: 18 },
+  phoneMode: { flex: 1, minWidth: 0, justifyContent: 'center', paddingHorizontal: 4, borderRadius: 15 },
+  phoneEmpty: { marginHorizontal: 0, minHeight: 0, padding: 22, gap: 12 },
+  phoneEmptyTitle: { fontSize: 21, lineHeight: 29 },
 
   // ── Search ──
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  searchField: { flex: 1, minWidth: 0 },
+  favoriteFilter: { width: Layout.standardTouchTarget, height: Layout.standardTouchTarget, alignItems: 'center', justifyContent: 'center' },
+  favoritePressed: { transform: [{ scale: 0.9 }], opacity: 0.8 },
+  favoriteIcon: { width: 34, height: 34 },
   searchWrap: {
     minHeight: Layout.standardTouchTarget,
     borderRadius: Radii.medium,

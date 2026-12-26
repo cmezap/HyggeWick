@@ -1,4 +1,4 @@
-import { Image } from 'expo-image';
+import { ShelfImage as Image } from './shelf-image';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type PropsWithChildren } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
@@ -17,7 +17,7 @@ import { IconButton } from '@/components/ui';
 import type { Book } from '@/features/library/book-repository';
 import type { CabinetDecorationId, LibraryShelf, ShelfDecorationId } from '@/features/library/library-shelves';
 import { shelfSectionLabels, type ShelfDrop, type ShelfLayout, type ShelfNodeKey, type ShelfSectionKey } from '@/features/library/shelf-layout';
-import { measureShelfRail, shelfDecorationOffset, shelfSectionHeaderHeight, type ShelfRailCell } from '@/features/library/shelf-rail-layout';
+import { measureShelfRail, shelfDecorationOffset, shelfSectionHeaderHeight, type ShelfRailCell, type ShelfRailGeometry } from '@/features/library/shelf-rail-layout';
 import { SurfaceScheme } from '@/hooks/use-theme';
 import { Borders, Colors, Layout, Radii, Spacing, Typography } from '@/theme';
 
@@ -39,6 +39,7 @@ type Props = {
   index: number;
   last: boolean;
   cabinetDecorations: readonly CabinetDecorationId[];
+  snapshot?: ShelfRailGeometry;
   editing?: ShelfEdit;
   onOpen: (book: Book) => void;
   onEdit: () => void;
@@ -48,21 +49,26 @@ type Props = {
   onDecorationOptions: (id: ShelfDecorationId, anchor: ShelfAnchor) => void;
 };
 
-export function LibraryShelfRow({
-  shelf, books, layout, viewportWidth, compact, index, last, cabinetDecorations, editing, onOpen, onEdit, onMove, onOptions, onAddSection, onDecorationOptions,
-}: Props) {
-  const theme = Colors.dark;
+export function shelfDimensions(viewportWidth: number, compact: boolean) {
   const postWidth = compact ? 14 : 22;
   const railInset = postWidth + (compact ? Spacing.two : Spacing.two + Spacing.one);
   const railWidth = Math.max(1, viewportWidth - railInset * 2);
+  return { postWidth, railInset, railWidth, coverWidth: compact ? 88 : 112 };
+}
+
+export function LibraryShelfRow({
+  shelf, books, layout, viewportWidth, compact, index, last, cabinetDecorations, snapshot, editing, onOpen, onEdit, onMove, onOptions, onAddSection, onDecorationOptions,
+}: Props) {
+  const theme = Colors.dark;
+  const { postWidth, railInset, railWidth, coverWidth } = shelfDimensions(viewportWidth, compact);
   const isEditing = Boolean(editing);
   const visibleBooks = editing ? books : shelf.books;
   const geometry = useMemo(
-    () => measureShelfRail(layout, books, visibleBooks, compact ? 88 : 112, isEditing),
-    [layout, books, visibleBooks, compact, isEditing],
+    () => snapshot ?? measureShelfRail(layout, books, visibleBooks, coverWidth, isEditing),
+    [snapshot, layout, books, visibleBooks, coverWidth, isEditing],
   );
   const { cells, root, panels, series, height } = geometry;
-  const contentWidth = Math.max(railWidth, geometry.width + Layout.standardTouchTarget + Spacing.two);
+  const contentWidth = snapshot ? railWidth : Math.max(railWidth, geometry.width + Layout.standardTouchTarget + Spacing.two);
   const addButtonX = contentWidth - Layout.standardTouchTarget - Spacing.two;
   const hitboxes = useMemo(() => ({
     root: geometry.root, panels: geometry.panels, width: geometry.width, height: geometry.height,
@@ -218,7 +224,7 @@ export function LibraryShelfRow({
           return (
             <ShelfRailNode
               key={cell.key} id={cell.key} section={cell.section} x={cell.x} y={cell.y} layer={3}
-              rail={rail} moves={isEditing || 'decoration' in cell}
+              rail={rail} moves={!snapshot && (isEditing || 'decoration' in cell)}
               onDragStart={!isEditing && 'decoration' in cell ? onEdit : undefined}
               style={{ width: cell.width, height: cell.height }}
             >
@@ -268,7 +274,7 @@ export function LibraryShelfRow({
         {editing ? [...root, { key: null, x: Math.min(geometry.width, addButtonX) }].map(({ key, x }) => (
           <ShelfDropHighlight key={key ?? 'end'} id={key} rail={rail} style={[styles.marker, { left: x - 3, backgroundColor: theme.accent }]} />
         )) : null}
-        <Pressable
+        {!snapshot && <Pressable
           ref={addAnchor}
           collapsable={false}
           accessibilityRole="button"
@@ -278,7 +284,7 @@ export function LibraryShelfRow({
           style={[styles.add, { left: addButtonX }]}
         >
           <SymbolView name={{ ios: 'plus.circle', android: 'add_circle_outline', web: 'add_circle_outline' }} size={28} tintColor={theme.accentLavender} accessible={false} />
-        </Pressable>
+        </Pressable>}
       </Animated.ScrollView>
       </View>
     </View>

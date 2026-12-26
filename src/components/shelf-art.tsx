@@ -1,4 +1,4 @@
-import { Image } from 'expo-image';
+import { ShelfImage as Image } from './shelf-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';

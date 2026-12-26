@@ -1,0 +1,26 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent" android:layout_height="match_parent"
+  android:background="@drawable/hw_frame" android:orientation="vertical" android:padding="6dp">
+  <FrameLayout android:id="@+id/hw_body" android:layout_width="match_parent"
+    android:layout_height="0dp" android:layout_weight="1">
+    <ImageView android:id="@+id/hw_shelf_image" android:layout_width="match_parent"
+      android:layout_height="match_parent" android:scaleType="fitCenter" />
+    <TextView android:id="@+id/hw_prompt" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:gravity="center" android:text="✦  HyggeWick\nElige un estante de Biblioteca"
+      android:textSize="17sp" android:textColor="#F2E8DA" android:fontFamily="serif" />
+  </FrameLayout>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:gravity="center_vertical">
+    <TextView android:id="@+id/hw_previous" android:layout_width="40dp" android:layout_height="match_parent"
+      android:gravity="center" android:textColor="#E2BD77" android:textSize="24sp" android:text="‹"
+      android:contentDescription="Página anterior" android:visibility="gone" />
+    <TextView android:id="@+id/hw_read" android:layout_width="0dp" android:layout_weight="1"
+      android:layout_height="match_parent" android:gravity="center" android:maxLines="1" android:ellipsize="end"
+      android:textSize="14sp" android:textColor="#F2D18A" android:text="Biblioteca" />
+    <TextView android:id="@+id/hw_next" android:layout_width="40dp" android:layout_height="match_parent"
+      android:gravity="center" android:textColor="#E2BD77" android:textSize="24sp" android:text="›"
+      android:contentDescription="Página siguiente" android:visibility="gone" />
+    <TextView android:id="@+id/hw_change" android:layout_width="wrap_content" android:paddingHorizontal="10dp"
+      android:layout_height="match_parent" android:gravity="center" android:textColor="#D4BDEF"
+      android:textSize="13sp" android:text="Cambiar" android:contentDescription="Cambiar estante" />
+  </LinearLayout>
+</LinearLayout>

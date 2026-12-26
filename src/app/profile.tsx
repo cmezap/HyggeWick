@@ -20,7 +20,7 @@ const mascotArtwork = require('../../assets/images/hyggewick-home-hero.webp');
 export default function ProfileScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { width, landscape } = useAppViewport();
+  const { width, landscape, compactPortrait } = useAppViewport();
   const wide = width >= Layout.tabletBreakpoint || (landscape && width >= 600);
   const [books, setBooks] = useState<Book[]>([]);
   const [profile, setProfile] = useState<ReaderProfile | null>(null);
@@ -101,14 +101,14 @@ export default function ProfileScreen() {
   }
 
   return <ThemedView style={styles.screen}>
-    <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+    <ScrollView contentContainerStyle={[styles.scrollContent, compactPortrait && { paddingHorizontal: Spacing.three }]} showsVerticalScrollIndicator={false}>
       <View style={[styles.content, wide && styles.contentWide]}>
         <View style={styles.heading}>
           <View style={[styles.headingSigil, { backgroundColor: theme.surfaceSelected }]}>
             <SymbolView name={{ ios: 'person.crop.circle.fill', android: 'account_circle', web: 'account_circle' }} size={24} tintColor={theme.accent} />
           </View>
           <View style={styles.headingCopy}>
-            <ThemedText type="title">Tu perfil</ThemedText>
+            <ThemedText type="title" style={compactPortrait && styles.phoneTitle}>Tu perfil</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">Un pequeño refugio para tus historias.</ThemedText>
           </View>
         </View>
@@ -126,7 +126,7 @@ export default function ProfileScreen() {
             </Pressable>
             <View style={styles.identityCopy}>
               <ThemedText type="smallBold" themeColor="accentSoft">TU RINCÓN DE LECTURA</ThemedText>
-              <ThemedText type="title" numberOfLines={2}>{profile.name || 'Lector/a'}</ThemedText>
+              <ThemedText type="title" style={compactPortrait && styles.phoneHeading} numberOfLines={2}>{profile.name || 'Lector/a'}</ThemedText>
               <ThemedText themeColor="textSecondary" numberOfLines={2}>{profile.tagline || 'Un alma entre historias.'}</ThemedText>
             </View>
             <IconButton accessibilityLabel="Editar perfil" variant="subtle" onPress={openEditor}
@@ -134,7 +134,7 @@ export default function ProfileScreen() {
           </Surface>
 
           <View style={styles.section}>
-            <View style={styles.sectionHeading}><ThemedText type="subtitle">Tu camino entre páginas</ThemedText><ThemedText type="small" themeColor="textMuted">Desde tu biblioteca</ThemedText></View>
+            <View style={styles.sectionHeading}><ThemedText type="subtitle" style={compactPortrait && styles.phoneHeading}>Tu camino entre páginas</ThemedText><ThemedText type="small" themeColor="textMuted">Desde tu biblioteca</ThemedText></View>
             <View style={[styles.statsRow, wide && styles.statsRowWide]}>
               <StatCard label="Libros leídos" value={overview.finishedBooks} icon={{ ios: 'books.vertical.fill', android: 'auto_stories', web: 'auto_stories' }} color={theme.accent} />
               <StatCard label="Leyendo" value={overview.readingBooks} icon={{ ios: 'book.fill', android: 'menu_book', web: 'menu_book' }} color={theme.accentLavender} />
@@ -148,7 +148,7 @@ export default function ProfileScreen() {
             </View>
             <View style={styles.mascotContent}>
               <ThemedText type="smallBold" themeColor="accentSoft">TU COMPAÑERA DE LECTURA</ThemedText>
-              <ThemedText type="subtitle">La vela guarda tu luz</ThemedText>
+              <ThemedText type="subtitle" style={compactPortrait && styles.phoneHeading}>La vela guarda tu luz</ThemedText>
               <ThemedText type="small" themeColor="textSecondary" style={styles.mascotMessage}>{mascotMessage}</ThemedText>
               <View style={styles.streakRow}>
                 <StreakValue label="Racha actual" value={activity.currentStreak} />
@@ -179,7 +179,7 @@ export default function ProfileScreen() {
         <Pressable accessibilityLabel="Cerrar ventana" style={styles.modalBackdrop} onPress={() => setEditing(false)} />
         <View style={[styles.editModal, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <View style={styles.modalHeading}>
-            <View style={styles.headingCopy}><ThemedText type="subtitle">Tu identidad lectora</ThemedText><ThemedText type="small" themeColor="textMuted">Solo se guarda en este dispositivo.</ThemedText></View>
+            <View style={styles.headingCopy}><ThemedText type="subtitle" style={compactPortrait && styles.phoneHeading}>Tu identidad lectora</ThemedText><ThemedText type="small" themeColor="textMuted">Solo se guarda en este dispositivo.</ThemedText></View>
             <IconButton accessibilityLabel="Cerrar" variant="subtle" onPress={() => setEditing(false)} icon={<SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={18} tintColor={theme.textSecondary} />} />
           </View>
           <TextInput accessibilityLabel="Nombre del lector" value={name} onChangeText={setName} maxLength={48} placeholder="¿Cómo te llamamos?" placeholderTextColor={theme.textMuted}
@@ -217,6 +217,8 @@ const styles = StyleSheet.create({
   scrollContent: { flexGrow: 1, paddingHorizontal: Layout.phoneHorizontalMargin, paddingVertical: Spacing.four },
   content: { width: '100%', maxWidth: Layout.contentMaxWidth, alignSelf: 'center', gap: Spacing.four },
   contentWide: { gap: Spacing.five },
+  phoneTitle: { fontSize: 25, lineHeight: 34 },
+  phoneHeading: { fontSize: 21, lineHeight: 29 },
   heading: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
   headingSigil: { width: 50, height: 50, borderRadius: Radii.large, alignItems: 'center', justifyContent: 'center' },
   headingCopy: { flex: 1, minWidth: 0, gap: Spacing.one },

@@ -125,7 +125,7 @@ let libraryViewWrite = Promise.resolve();
 async function database() {
   if (!databasePromise) {
     databasePromise = (async () => {
-      const db = await SQLite.openDatabaseAsync(DATABASE_NAME);
+      const db = await SQLite.openDatabaseAsync(DATABASE_NAME, { enableChangeListener: true });
       await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
       await db.execAsync(`
         CREATE TABLE IF NOT EXISTS book_categories (

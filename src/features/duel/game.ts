@@ -5,14 +5,6 @@ export const chapters = [
     story: 'Una voz lee el mismo párrafo una y otra vez. Rompe el hechizo antes del amanecer.' },
   { name: 'El Dragón Dormilón', place: 'El refugio', hp: 72, attacks: [8, 24, 8, 20],
     story: 'El dragón duerme sobre el final del cuento. Despiértalo con la luz de tu llama.' },
-  { name: 'El Zorro de las Hojas', place: 'El bosque de arces', hp: 84, attacks: [22, 7, 9, 26],
-    story: 'El zorro esconde páginas entre las hojas de otoño. Sigue sus tres colas antes de que el viento se lleve el capítulo.' },
-  { name: 'El Búho de Escarcha', place: 'El lago helado', hp: 96, attacks: [6, 21, 25, 8],
-    story: 'Bajo el hielo duermen las voces de los cuentos. El búho vigila la grieta por donde aún se oye cantar.' },
-  { name: 'El Escarabajo Relojero', place: 'El taller de las horas', hp: 108, attacks: [24, 8, 22, 7, 26, 8],
-    story: 'Cada vez que gira su llave, el reloj retrocede una página. Detén las agujas para que la historia pueda avanzar.' },
-  { name: 'La Gata del Infinito', place: 'El observatorio', hp: 120, attacks: [7, 28, 7, 23, 7, 26, 7, 25],
-    story: 'La gata tejió un cielo con los finales que nadie quiso leer. Enciende la última estrella para devolverlos a sus libros.' },
 ];
 // Temporary playtest credit. Keep it out of the reading ledger.
 export const testSparks = 500;

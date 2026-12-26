@@ -13,7 +13,9 @@ const fadeEasing = Easing.bezier(0.23, 1, 0.32, 1);
 function makeViewport(width: number, landscape: boolean, fontScale: number, top: number, right: number, bottom: number, left: number) {
   const safeWidth = Math.max(1, width - left - right);
   const sidebar = safeWidth >= Layout.tabletLandscapeBreakpoint || (landscape && safeWidth >= 600);
+  const androidPortrait = Platform.OS === 'android' && !landscape;
   return {
+    androidPortrait, compactPortrait: androidPortrait && safeWidth < 600,
     width: safeWidth, landscape, fontScale, sidebar,
     tabContentWidth: Math.max(1, safeWidth - (sidebar ? sidebarWidth : 0)),
     padding: { paddingTop: top, paddingRight: right, paddingBottom: bottom, paddingLeft: left },

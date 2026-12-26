@@ -66,9 +66,9 @@ export function Adventure({ data, wide, reload, read }: {
         revision.current++;
       }
       if (spell && battle) {
-        setEffect({ spell, counter: !!next.battle });
+        setEffect({ spell, counter: !!next.battle, fallen: next.battle?.hp === 0 });
         if (!reduced) await new Promise(resolve => setTimeout(resolve, turnDuration));
-        setReport(spell === 'Escudo' ? 'Bloqueaste el ataque. Destello listo.'
+        setReport(!next.battle ? '¡Has vencido!' : spell === 'Escudo' ? 'Bloqueaste el ataque. Destello listo.'
           : `${spell} causó ${battle.enemy - (next.battle?.enemy ?? 0)} de daño. Recibiste ${intent(level, battle.turn)}.`);
       } else {
         setEffect(undefined);

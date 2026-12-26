@@ -27,7 +27,7 @@ export default function ActivityScreen() {
   const theme = useTheme();
   const router = useRouter();
   const pathname = usePathname();
-  const { tabContentWidth: width } = useAppViewport();
+  const { tabContentWidth: width, compactPortrait } = useAppViewport();
   const wide = width >= Layout.tabletBreakpoint;
   const [books, setBooks] = useState<Book[]>([]);
   const [data, setData] = useState<Progress>();
@@ -61,7 +61,7 @@ export default function ActivityScreen() {
   };
 
   return <ThemedView style={styles.screen}>
-    <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+    <ScrollView contentContainerStyle={[styles.scrollContent, compactPortrait && { paddingHorizontal: Spacing.three }]} showsVerticalScrollIndicator={false}>
       <View style={styles.content}>
         {loading ? <Surface variant="subtle" style={styles.loadingCard}>
           <ActivityIndicator color={theme.accent} />
@@ -78,7 +78,7 @@ export default function ActivityScreen() {
 
           <LibrarySummary data={data} wide={wide} overview={overview} favorites={books.filter(book => book.isFavorite).length} />
 
-          <Surface variant="elevated" style={styles.overviewCard}>
+          <Surface variant="elevated" style={[styles.overviewCard, compactPortrait && { padding: Spacing.three }]}>
             <View style={styles.overviewHeading}>
               <View style={styles.overviewCopy}>
                 <ThemedText type="smallBold" themeColor="accentSoft">✦  AVANCE DE TU ESTANTE</ThemedText>
@@ -103,11 +103,11 @@ export default function ActivityScreen() {
             </View>
           </Surface>
 
-          {overview.totalBooks === 0 ? <Surface variant="subtle" style={styles.emptyState}>
+          {overview.totalBooks === 0 ? <Surface variant="subtle" style={[styles.emptyState, compactPortrait && { minHeight: 260, padding: Spacing.three }]}>
             <View style={[styles.emptyIcon, { backgroundColor: theme.surfaceSelected }]}>
               <SymbolView name={{ ios: 'books.vertical', android: 'library_books', web: 'menu_book' }} size={26} tintColor={theme.accentSoft} />
             </View>
-            <ThemedText type="subtitle" style={styles.emptyTitle}>Tu estante empieza aquí</ThemedText>
+            <ThemedText type="subtitle" style={[styles.emptyTitle, compactPortrait && { fontSize: 21, lineHeight: 29 }]}>Tu estante empieza aquí</ThemedText>
             <ThemedText type="small" themeColor="textSecondary" style={styles.emptyCopy}>Cuando agregues un libro, sus páginas encontrarán un lugar en este rincón.</ThemedText>
             <Button title="Ir a Biblioteca" onPress={() => router.push('/library' as Href)} />
           </Surface> : <FinishedStories books={completed} onDetails={openDetails} />}

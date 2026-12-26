@@ -9,7 +9,7 @@ import { cabinetDecorationArt, shelfDecorationArt } from '@/components/shelf-dec
 import { ThemedText } from '@/components/themed-text';
 import { Button, IconButton } from '@/components/ui';
 import {
-  cabinetDecorationIds, selectableShelfDecorationIds, trophyIds, type CabinetDecorationId, type ShelfDecorationId, type ShelfKey,
+  cabinetDecorationIds, selectableShelfDecorationIds, allTrophyIds, type CabinetDecorationId, type ShelfDecorationId, type ShelfKey,
 } from '@/features/library/library-shelves';
 import { useTheme } from '@/hooks/use-theme';
 import { Borders, Layout, Radii, Spacing } from '@/theme';
@@ -35,7 +35,7 @@ export function ShelfDecorationSheet({ targets, cabinetDecorations, savingCabine
   const [unlocked, setUnlocked] = useState(0);
   useEffect(() => {
     let active = true;
-    loadQuest().then(({ quest }) => { if (active) setUnlocked(quest.level); })
+    loadQuest().then(({ unlockedTrophies }) => { if (active) setUnlocked(unlockedTrophies); })
       .catch(error => console.warn('No se pudieron cargar los premios', error));
     return () => { active = false; };
   }, []);
@@ -100,7 +100,7 @@ export function ShelfDecorationSheet({ targets, cabinetDecorations, savingCabine
             </View>
           ) : target ? <FlatList
             key="ornaments"
-            data={[...trophyIds.slice(0, unlocked), ...selectableShelfDecorationIds]}
+            data={[...allTrophyIds.slice(0, unlocked), ...selectableShelfDecorationIds]}
             keyExtractor={(id) => id}
             numColumns={2}
             nestedScrollEnabled

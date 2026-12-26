@@ -37,7 +37,7 @@ const load = app();
 const { enter, balance, cast, intent, chapters, testSparks } = load('duel/game');
 const empty = { level: 0, battle: null };
 
-test('entry, free retry, charge, victory and seven rewards', () => {
+test('entry, free retry, charge, victory and three rewards', () => {
   assert.equal(enter(empty, 4), empty);
   let quest = enter(empty, 5);
   assert.equal(balance(5, quest), 0);
@@ -47,7 +47,7 @@ test('entry, free retry, charge, victory and seven rewards', () => {
   assert.equal(quest.battle.hp, 0);
   quest = enter(quest, 5);
   assert.equal(quest.battle.hp, 36);
-  assert.equal(chapters.length, 7);
+  assert.equal(chapters.length, 3);
   assert.equal(load('library/library-shelves').trophyIds.length, chapters.length);
   assert.equal(balance(testSparks, empty), 500);
   for (let level = 0; level < chapters.length; level++) {
@@ -96,8 +96,20 @@ test('session migration, daily bonus, annotation counts, stale writes and reload
   assert.equal(restored.phrases, 0);
 });
 
+test('retired encounters end the story and preserve earned decorations', async () => {
+  const repo = load('duel/repository');
+  const { allTrophyIds } = load('library/library-shelves');
+  for (const level of [3, 5, 7]) {
+    const battle = level === 7 ? null : JSON.stringify(enter(empty, 5).battle);
+    await db.runAsync('UPDATE duel_progress SET level = ?, battle = ? WHERE id = 1', level, battle);
+    const saved = await repo.loadQuest();
+    assert.deepEqual(saved.quest, { level: 3, battle: null });
+    assert.equal(allTrophyIds.slice(0, saved.unlockedTrophies).length, level);
+  }
+});
+
 test('trophies survive shelf layout serialization', () => {
-  const { trophyIds } = load('library/library-shelves');
+  const { allTrophyIds: trophyIds } = load('library/library-shelves');
   const { addShelfDecorations, getPlacedDecorations, parseShelfLayout } = load('library/shelf-layout');
   const layout = addShelfDecorations({ order: [], sections: [] }, trophyIds);
   assert.deepEqual(getPlacedDecorations(parseShelfLayout(JSON.parse(JSON.stringify(layout)))), trophyIds);
@@ -120,4 +132,36 @@ test('28-day graph groups five days at a time without dropping the final three',
   const week = readingPeriods(today, 7, history, []);
   assert.equal(week.length, 7);
   assert.ok(week.every(g => g.date === g.end && g.count === 0 && g.seconds === 120));
+});
+
+test('widget keeps shelf order, positions, ornaments and complete stacks across pages', () => {
+  const { widgetPages, sortLibrary } = load('library/widget-pages');
+  const { measureShelfRail } = load('library/shelf-rail-layout');
+  const books = Array.from({length: 15}, (_, n) => ({ id: String(n), title: 'Libro ' + n, dateAdded: '2026-01-01' }));
+  const layout = {
+    order: ['book:0','decor:dragon-dormilon','section:1','decor:fantasma-lector','section:2'],
+    sections: [
+      {key: 'section:1', kind: 'stack', items: books.slice(1,9).map(b => 'book:' + b.id)},
+      {key: 'section:2', kind: 'spine', series: 'Saga', items: books.slice(9).map(b => 'book:' + b.id)},
+    ],
+  };
+  for (const size of [88, 112]) {
+    const rail = measureShelfRail(layout, books, books, size, false);
+    assert.deepEqual(widgetPages(rail, 2000)[0].cells, rail.cells);
+    const pages = widgetPages(rail, 292);
+    assert.ok(pages.length > 1);
+    assert.deepEqual(pages.flatMap(p => p.cells.map(c => c.key)), rail.cells.map(c => c.key));
+    const columns = new Map();
+    for (const [i,page] of pages.entries()) {
+      for (const cell of page.cells) {
+        assert.ok(cell.x >= 0 && cell.x + cell.width <= 292);
+        const original = rail.cells.find(c => c.key === cell.key);
+        assert.equal(cell.y, original.y);
+        if (columns.has(original.columnX)) assert.equal(columns.get(original.columnX), i);
+        columns.set(original.columnX, i);
+        if (cell.series) assert.ok(page.series.some(label => label.title === cell.series));
+      }
+    }
+  }
+  assert.equal(sortLibrary([{...books[0],lastOpenedAt:'2026-02-01'}, {...books[1],lastOpenedAt:'2026-02-04'}], 'opened')[0].id, '1');
 });

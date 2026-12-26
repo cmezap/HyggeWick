@@ -1,15 +1,18 @@
 import { libraryDatabase } from '../library/book-repository';
 import { getReadingActivitySummary } from '../profile/profile-repository';
 import { shiftDateKey } from '../profile/reading-streak';
-import type { Day, Quest } from './game';
+import { chapters, type Day, type Quest } from './game';
 
 export async function loadQuest() {
   const db = await libraryDatabase();
   const row = await db.getFirstAsync<{ level: number; battle: string | null; revision: number }>(
     'SELECT level, battle, revision FROM duel_progress WHERE id = 1');
   if (!row) throw Error('Falta el registro de la aventura');
-  const quest: Quest = { level: row.level, battle: row.battle ? JSON.parse(row.battle) : null };
-  return { quest, revision: row.revision };
+  // Keep old rewards without resuming encounters outside the current story.
+  const quest: Quest = row.level >= chapters.length
+    ? { level: chapters.length, battle: null }
+    : { level: row.level, battle: row.battle ? JSON.parse(row.battle) : null };
+  return { quest, revision: row.revision, unlockedTrophies: row.level };
 }
 
 export async function saveQuest(quest: Quest, revision: number) {
