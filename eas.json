@@ -9,6 +9,9 @@
     },
     "hyggewick_devs": {
       "extends": "development",
+      "android": {
+        "gradleCommand": ":app:assembleDebug --no-parallel --max-workers=2"
+      },
       "env": {
         "APP_VARIANT": "hyggewick_devs"
       }
