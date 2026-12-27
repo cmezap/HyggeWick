@@ -10,6 +10,17 @@ const variantSuffix = appVariant === 'hyggewick_devs'
 module.exports = () => ({
   ...baseConfig,
   name: appVariant ?? baseConfig.name,
+  ...(variantSuffix === 'test'
+    ? {
+        runtimeVersion: { policy: 'fingerprint' },
+        updates: {
+          enabled: true,
+          url: `https://u.expo.dev/${baseConfig.extra.eas.projectId}`,
+          checkAutomatically: 'ON_LOAD',
+          fallbackToCacheTimeout: 0,
+        },
+      }
+    : { updates: { enabled: false } }),
   android: {
     ...baseConfig.android,
     package: variantSuffix

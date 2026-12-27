@@ -14,7 +14,7 @@
       "package": "com.hyggewick.app",
       "adaptiveIcon": {
         "backgroundColor": "#01010B",
-        "foregroundImage": "./assets/images/hyggewick-adaptive-foreground.png"
+        "foregroundImage": "./assets/images/Hyggewick_icon.png"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -23,6 +23,7 @@
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
+      "./scripts/with-launcher-inset.cjs",
       "expo-router",
       [
         "expo-splash-screen",
