@@ -1,26 +1,34 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
   android:layout_width="match_parent" android:layout_height="match_parent"
-  android:background="@drawable/hw_frame" android:orientation="vertical" android:padding="6dp">
-  <FrameLayout android:id="@+id/hw_body" android:layout_width="match_parent"
-    android:layout_height="0dp" android:layout_weight="1">
-    <ImageView android:id="@+id/hw_shelf_image" android:layout_width="match_parent"
-      android:layout_height="match_parent" android:scaleType="fitCenter" />
-    <TextView android:id="@+id/hw_prompt" android:layout_width="match_parent" android:layout_height="match_parent"
-      android:gravity="center" android:text="✦  HyggeWick\nElige un estante de Biblioteca"
-      android:textSize="17sp" android:textColor="#F2E8DA" android:fontFamily="serif" />
-  </FrameLayout>
-  <LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:gravity="center_vertical">
-    <TextView android:id="@+id/hw_previous" android:layout_width="40dp" android:layout_height="match_parent"
-      android:gravity="center" android:textColor="#E2BD77" android:textSize="24sp" android:text="‹"
-      android:contentDescription="Página anterior" android:visibility="gone" />
-    <TextView android:id="@+id/hw_read" android:layout_width="0dp" android:layout_weight="1"
-      android:layout_height="match_parent" android:gravity="center" android:maxLines="1" android:ellipsize="end"
-      android:textSize="14sp" android:textColor="#F2D18A" android:text="Biblioteca" />
-    <TextView android:id="@+id/hw_next" android:layout_width="40dp" android:layout_height="match_parent"
-      android:gravity="center" android:textColor="#E2BD77" android:textSize="24sp" android:text="›"
-      android:contentDescription="Página siguiente" android:visibility="gone" />
-    <TextView android:id="@+id/hw_change" android:layout_width="wrap_content" android:paddingHorizontal="10dp"
-      android:layout_height="match_parent" android:gravity="center" android:textColor="#D4BDEF"
-      android:textSize="13sp" android:text="Cambiar" android:contentDescription="Cambiar estante" />
+  android:background="@drawable/hw_frame" android:orientation="vertical"
+  android:paddingHorizontal="9dp" android:paddingTop="14dp" android:paddingBottom="4dp">
+  <TextView android:id="@+id/hw_prompt" android:layout_width="match_parent" android:layout_height="0dp"
+    android:layout_weight="1" android:gravity="center" android:text="Elige un estante de Biblioteca"
+    android:textSize="16sp" android:textColor="#F2E8DA" android:fontFamily="serif" />
+  <LinearLayout android:id="@+id/hw_body" android:layout_width="match_parent" android:layout_height="0dp"
+    android:orientation="vertical" android:gravity="center" android:layout_weight="1" android:visibility="gone">
+    <ImageView android:id="@+id/hw_top" android:layout_width="match_parent" android:layout_height="14dp"
+      android:scaleType="fitXY" android:src="@drawable/hw_crown" android:importantForAccessibility="no" />
+    <ListView android:id="@+id/hw_rows" android:layout_width="match_parent" android:layout_height="match_parent"
+      android:divider="@null" android:dividerHeight="0dp" android:scrollbars="vertical" android:overScrollMode="never" />
+  </LinearLayout>
+  <LinearLayout android:id="@+id/hw_track" android:layout_width="match_parent" android:layout_height="24dp"
+    android:gravity="center" android:orientation="horizontal" android:visibility="gone" />
+  <LinearLayout android:layout_width="match_parent" android:layout_height="38dp" android:gravity="center_vertical">
+    <ImageView android:id="@+id/hw_change" android:layout_width="30dp" android:layout_height="match_parent"
+      android:src="@drawable/hw_candle" android:scaleType="fitCenter" android:contentDescription="Cambiar estante" />
+    <TextView android:id="@+id/hw_read" android:layout_width="wrap_content" android:maxLines="1" android:layout_height="match_parent"
+      android:gravity="start|center_vertical" android:fontFamily="serif" android:letterSpacing="0.05"
+      android:textSize="14sp" android:textColor="#F2D18A" android:text="HyggeWick" />
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+      android:layout_marginHorizontal="8dp" android:gravity="center" android:importantForAccessibility="noHideDescendants">
+      <ImageView android:layout_width="0dp" android:layout_weight="1" android:layout_height="1dp" android:background="#99D5A85F" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingHorizontal="4dp"
+        android:includeFontPadding="false" android:textColor="#F2D18A" android:textSize="12dp" android:text="✧ ✦ ✧" />
+      <ImageView android:layout_width="0dp" android:layout_weight="1" android:layout_height="1dp" android:background="#99D5A85F" />
+    </LinearLayout>
+    <ImageView android:id="@+id/hw_medallion" android:layout_width="38dp" android:layout_height="match_parent"
+      android:padding="1dp" android:src="@drawable/hw_medallion" android:scaleType="fitCenter"
+      android:contentDescription="Abrir Biblioteca" />
   </LinearLayout>
 </LinearLayout>

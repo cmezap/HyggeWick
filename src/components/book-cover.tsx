@@ -66,7 +66,7 @@ export function bookCoverPalette(book: Pick<CoverBook, 'id' | 'genre'>): Palette
   return PALETTES[bookArtworkHash(book.id) % PALETTES.length]!;
 }
 
-type BookCoverProps = { book: CoverBook; style?: StyleProp<ViewStyle>; favorite?: boolean; artworkOverlay?: ReactNode };
+type BookCoverProps = { textScale?: number; book: CoverBook; style?: StyleProp<ViewStyle>; favorite?: boolean; artworkOverlay?: ReactNode };
 
 export function BookCover(props: BookCoverProps) {
   return (
@@ -76,7 +76,7 @@ export function BookCover(props: BookCoverProps) {
   );
 }
 
-function CoverArtwork({ book, style, favorite = false, artworkOverlay }: BookCoverProps) {
+function CoverArtwork({ textScale = 1, book, style, favorite = false, artworkOverlay }: BookCoverProps) {
   const dark = useColorScheme() === 'dark';
   const coverChrome = dark
     ? { border: '#281C46', background: '#01010B', accent: '#D8B96E' }
@@ -97,9 +97,9 @@ function CoverArtwork({ book, style, favorite = false, artworkOverlay }: BookCov
   const title = book.title.replace(/\.pdf$/i, '').trim() || 'Libro sin título';
   const compact = coverWidth > 0 && coverWidth < 118;
   const maxLines = compact ? 2 : 3;
-  const fontSize = compact
+  const fontSize = textScale * (compact
     ? title.length > 33 ? 9 : title.length > 20 ? 10 : 11
-    : title.length > 42 ? 12 : title.length > 25 ? 14 : 16;
+    : title.length > 42 ? 12 : title.length > 25 ? 14 : 16);
 
   const showCustomImage = hasCustomCover && !customFailed;
   const author = book.author?.trim() ?? '';
@@ -234,12 +234,12 @@ function CoverArtwork({ book, style, favorite = false, artworkOverlay }: BookCov
           {/* Zone 3 — Author anchored at ~75% from top (25% from bottom) */}
           <View pointerEvents="none" style={[styles.authorZone, !showCustomImage && styles.defaultAuthorZone]}>
             {book.series || book.volumeNumber ? (
-              <ThemedText numberOfLines={1} style={[styles.series, { color: `${palette.accent}CC` }]}>
+              <ThemedText numberOfLines={1} style={[styles.series, { fontSize: 6 * textScale, lineHeight: 8 * textScale, color: `${palette.accent}CC` }]}>
                 {[book.series, book.volumeNumber ? `VOL. ${book.volumeNumber}` : null].filter(Boolean).join(' · ')}
               </ThemedText>
             ) : null}
             {coverAuthor ? (
-              <ThemedText numberOfLines={1} ellipsizeMode="tail" accessibilityLabel={author} style={styles.author}>{coverAuthor}</ThemedText>
+              <ThemedText numberOfLines={1} ellipsizeMode="tail" accessibilityLabel={author} style={[styles.author, { fontSize: 10 * textScale, lineHeight: 12 * textScale }]}>{coverAuthor}</ThemedText>
             ) : null}
           </View>
         </>
@@ -336,11 +336,9 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   defaultAuthorZone: { left: '14%', right: '12%' },
-  series: { maxWidth: '100%', fontSize: 6, lineHeight: 8, letterSpacing: 0.35, textAlign: 'center' },
+  series: { maxWidth: '100%', letterSpacing: 0.35, textAlign: 'center' },
   author: {
     maxWidth: '100%',
-    fontSize: 10,
-    lineHeight: 12,
     color: '#D1C7D2',
     textAlign: 'center',
     textShadowColor: 'rgba(0,0,0,0.6)',

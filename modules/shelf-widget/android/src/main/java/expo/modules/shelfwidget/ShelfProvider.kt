@@ -12,6 +12,7 @@ import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.roundToInt
 
 private const val PIN = "hyggewick.shelf.PIN"
 private const val PAGE = "hyggewick.shelf.PAGE"
@@ -68,45 +69,86 @@ internal object Shelves {
     return PendingIntent.getActivity(c, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   }
 
-  fun show(c: Context, id: Int, step: Int = 0) {
+  fun show(c: Context, id: Int) {
+    val manager = AppWidgetManager.getInstance(c)
     val data = config(c, id)
     val count = data?.optInt("count", 0) ?: 0
-    val page = if (count > 0) (prefs(c).getInt("page$id", 0) + step + count) % count else 0
-    prefs(c).edit().putInt("page$id", page).apply()
     val views = RemoteViews(c.packageName, R.layout.hw_shelf)
     val choose = open(c, id, "library?widget=$id")
     views.setOnClickPendingIntent(R.id.hw_change, choose)
-    val file = if (data != null && count > 0) File(directory(c, data.getString("token")), "$page.png") else null
-    val bitmap = file?.let { BitmapFactory.decodeFile(it.path) }
-    views.setOnClickPendingIntent(R.id.hw_body, if (bitmap == null) choose else open(c, id, "library"))
-    // Launchers can reapply RemoteViews to the existing hierarchy.
-    views.setViewVisibility(R.id.hw_prompt, if (bitmap == null) View.VISIBLE else View.GONE)
-    views.setViewVisibility(R.id.hw_shelf_image, if (bitmap == null) View.GONE else View.VISIBLE)
-    views.setViewVisibility(R.id.hw_previous, if (count > 1) View.VISIBLE else View.GONE)
-    views.setViewVisibility(R.id.hw_next, if (count > 1) View.VISIBLE else View.GONE)
-    if (bitmap != null && data != null) {
-      views.setImageViewBitmap(R.id.hw_shelf_image, bitmap)
-      views.setContentDescription(R.id.hw_shelf_image, data.getString("name") + " · ${page + 1} de $count")
+    views.setOnClickPendingIntent(R.id.hw_medallion, open(c, id, "library"))
+    views.setOnClickPendingIntent(R.id.hw_prompt, choose)
+    views.setViewVisibility(R.id.hw_prompt, if (count == 0) View.VISIBLE else View.GONE)
+    views.setViewVisibility(R.id.hw_body, if (count > 0) View.VISIBLE else View.GONE)
+    views.removeAllViews(R.id.hw_track)
+    views.setViewVisibility(R.id.hw_track, View.GONE)
+    if (data != null && count > 0) {
+      val options = manager.getAppWidgetOptions(id)
+      val landscape = c.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+      val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH
+        else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320).coerceAtLeast(180)
+      val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT
+        else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 208).coerceAtLeast(110)
+      // Measure the saved shelf without allocating its pixels. Series labels change its height.
+      val sample = File(directory(c, data.getString("token")), "0.png")
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeFile(sample.path, bounds)
+      val ratio = if (bounds.outWidth > 0 && bounds.outHeight > 0)
+        bounds.outHeight.toDouble() / bounds.outWidth else .42
+      val available = width - 18
+      val target = (available * ratio).roundToInt().coerceAtLeast(1)
+      val body = height - 70 // 14 top + 14 cornice + 38 brand + 4 bottom
+      val capacity = ((body + target / 5) / target).toInt().coerceIn(1, 3)
+      val jumps = count > capacity && body >= 110
+      val space = body - (if (jumps) 24 else 0)
+      val visible = ((space + target / 5) / target).toInt().coerceIn(1, minOf(3, count))
+      val rowHeight = minOf(space / visible, target)
+      val shelfWidth = minOf(available, (rowHeight / ratio).roundToInt())
+      val density = c.resources.displayMetrics.density
+      val side = ((available - shelfWidth) * density / 2).roundToInt()
+      val legacyInset = if (android.os.Build.VERSION.SDK_INT < 31)
+        ((space - rowHeight * visible) * density / 2).roundToInt().coerceAtLeast(0) else 0
+      views.setViewPadding(R.id.hw_body, side, legacyInset, side, legacyInset)
+      if (android.os.Build.VERSION.SDK_INT >= 31) {
+        views.setViewLayoutHeight(R.id.hw_rows, (rowHeight * visible).toFloat(), android.util.TypedValue.COMPLEX_UNIT_DIP)
+      }
+      val adapter = Intent(c, ShelfRowsService::class.java)
+        .setData(Uri.parse("hwshelf://rows/$id/$rowHeight/" + data.getString("token")))
+        .putExtra("id", id).putExtra("height", rowHeight)
+      views.setRemoteAdapter(R.id.hw_rows, adapter)
+      views.setPendingIntentTemplate(R.id.hw_rows, open(c, id, "library"))
+      if (jumps) {
+        views.setViewVisibility(R.id.hw_track, View.VISIBLE)
+        val stops = minOf(count, ((width - 24) / 32).coerceIn(2, 9))
+        for (i in 0 until stops) {
+          val position = (i.toLong() * (count - 1) / (stops - 1)).toInt()
+          val click = Intent(c, ShelfProvider::class.java).setAction(PAGE)
+            .setData(Uri.parse("hwshelf://page/$id/$position"))
+          val segment = RemoteViews(c.packageName, R.layout.hw_jump)
+          segment.setContentDescription(R.id.hw_jump, "Ir a repisa " + (position + 1) + " de $count")
+          segment.setOnClickPendingIntent(R.id.hw_jump, PendingIntent.getBroadcast(c, id, click, PendingIntent.FLAG_IMMUTABLE))
+          views.addView(R.id.hw_track, segment)
+        }
+      }
       val book = data.optString("book")
-      views.setTextViewText(R.id.hw_read, data.optString("label", "Biblioteca"))
+      views.setContentDescription(R.id.hw_read, "HyggeWick · " + data.optString("label", "Biblioteca"))
       views.setOnClickPendingIntent(R.id.hw_read, open(c, id,
         if (book.isEmpty()) "library" else "reader?bookId=" + Uri.encode(book)))
-      if (count > 1) for (delta in listOf(-1, 1)) {
-        val button = if (delta < 0) R.id.hw_previous else R.id.hw_next
-        val click = Intent(c, ShelfProvider::class.java).setAction(PAGE)
-          .setData(Uri.parse("hwshelf://page/$id/$delta"))
-        views.setOnClickPendingIntent(button, PendingIntent.getBroadcast(c, id, click, PendingIntent.FLAG_IMMUTABLE))
-      }
     } else {
-      views.setTextViewText(R.id.hw_read, "Biblioteca")
-      if (data != null) views.setTextViewText(R.id.hw_prompt, data.getString("name") + "\nSin libros · Elegir otro estante")
+      views.setContentDescription(R.id.hw_read, "HyggeWick · Biblioteca")
+      views.setTextViewText(R.id.hw_prompt, if (data != null) data.optString("name") + "\nSin libros · Elegir otro estante"
+        else "Elige un estante de Biblioteca")
       views.setOnClickPendingIntent(R.id.hw_read, open(c, id, "library"))
     }
-    AppWidgetManager.getInstance(c).updateAppWidget(id, views)
+    manager.updateAppWidget(id, views)
   }
 }
 
 class ShelfProvider : AppWidgetProvider() {
+  override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: android.os.Bundle) {
+    Shelves.show(context, id)
+  }
+
   override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
     ids.forEach { Shelves.show(context, it) }
   }
@@ -125,7 +167,12 @@ class ShelfProvider : AppWidgetProvider() {
       PAGE -> {
         val parts = intent.data?.pathSegments ?: return
         val id = parts.firstOrNull()?.toIntOrNull() ?: return
-        if (id in Shelves.ids(context)) Shelves.show(context, id, parts.last().toInt())
+        val position = parts.last().toIntOrNull() ?: return
+        if (id in Shelves.ids(context) && position in 0 until (Shelves.config(context, id)?.optInt("count") ?: 0)) {
+          val update = RemoteViews(context.packageName, R.layout.hw_shelf)
+          update.setScrollPosition(R.id.hw_rows, position)
+          AppWidgetManager.getInstance(context).partiallyUpdateAppWidget(id, update)
+        }
       }
       else -> super.onReceive(context, intent)
     }

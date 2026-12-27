@@ -186,6 +186,8 @@ export function ShelfContactShadow({ decoration = false }: { decoration?: boolea
   );
 }
 
+const shelfTextScale = 0.8;
+
 function SpineOrnament({ accent, horizontal, trailing = false }: { accent: string; horizontal: boolean; trailing?: boolean }) {
   return (
     <View pointerEvents="none" style={[
@@ -203,7 +205,7 @@ function SpineOrnament({ accent, horizontal, trailing = false }: { accent: strin
 export function ShelfBookArt({ cell, artworkOverlay }: { cell: Extract<ShelfRailCell, { book: unknown }>; artworkOverlay?: ReactNode }) {
   const { book, width, height, presentation } = cell;
   if (presentation === 'cover') {
-    return <BookCover book={book} favorite={book.isFavorite} artworkOverlay={artworkOverlay} style={{ width, height }} />;
+    return <BookCover textScale={shelfTextScale} book={book} favorite={book.isFavorite} artworkOverlay={artworkOverlay} style={{ width, height }} />;
   }
 
   const series = seriesKey(cell.series ?? book.series);
@@ -301,10 +303,10 @@ const styles = StyleSheet.create({
   spineText: {
     includeFontPadding: false, textAlign: 'left', color: shelfArt.ink,
   },
-  spineTitle: { ...Typography.literary, fontSize: 11, fontWeight: '600', lineHeight: 13 },
-  spineAuthor: { ...Typography.interface, fontSize: 8, lineHeight: 10, maxWidth: '80%', opacity: 0.82 },
+  spineTitle: { ...Typography.literary, fontSize: 11 * shelfTextScale, fontWeight: '600', lineHeight: 13 * shelfTextScale },
+  spineAuthor: { ...Typography.interface, fontSize: 8 * shelfTextScale, lineHeight: 10 * shelfTextScale, maxWidth: '80%', opacity: 0.82 },
   volume: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   verticalVolume: { bottom: 6, left: 2, right: 2 },
   horizontalVolume: { right: 9, top: 0, bottom: 0, maxWidth: 26 },
-  volumeLabel: { ...Typography.caption, fontSize: 9, lineHeight: 12, fontVariant: ['tabular-nums'] },
+  volumeLabel: { ...Typography.caption, fontSize: 9 * shelfTextScale, lineHeight: 12 * shelfTextScale, fontVariant: ['tabular-nums'] },
 });

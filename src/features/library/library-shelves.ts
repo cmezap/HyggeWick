@@ -15,8 +15,8 @@ export const allTrophyIds = [...trophyIds,
 
 export const shelfDecorationIds = [
   ...allTrophyIds,
-  'brass-telescope', 'terrestrial-globe', 'ceramic-cat', 'blue-hydrangeas',
-  'amber-hourglass', 'desert-succulent', 'vintage-camera', 'mini-gramophone',
+  'brass-telescope', 'terrestrial-globe', 'blue-hydrangeas',
+  'amber-hourglass',
   ...magicalShelfDecorationIds,
 ] as const;
 export type ShelfDecorationId = (typeof shelfDecorationIds)[number];

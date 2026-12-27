@@ -38,7 +38,7 @@ export function BookReview({ book }: { book: Book }) {
 
   return <View style={[styles.section, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
     <View style={styles.heading}>
-      <ThemedText type="subtitle" accessibilityRole="header">Tu reseña</ThemedText>
+      <ThemedText type="subtitle" accessibilityRole="header" style={Typography.subtitle}>Tu reseña</ThemedText>
       <View style={styles.rating}>
         {[1, 2, 3, 4, 5].map((value) => {
           const filled = value <= (rating ?? 0);

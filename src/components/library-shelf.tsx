@@ -124,6 +124,7 @@ export function LibraryShelfRow({
       <View style={styles.headingRow}>
         <Pressable
           ref={headingAnchor}
+          hitSlop={{ top: 6, bottom: 6 }}
           collapsable={false}
           disabled={isEditing}
           onLongPress={() => { if (headingAnchor.current) onOptions(headingAnchor.current); }}
@@ -135,7 +136,7 @@ export function LibraryShelfRow({
           style={styles.heading}
         >
           <ThemedText type="smallBold" numberOfLines={1} style={styles.headingName}>{shelf.name}</ThemedText>
-          <ThemedText type="small" themeColor="textMuted" numberOfLines={1}>
+          <ThemedText type="small" themeColor="textMuted" numberOfLines={1} style={Typography.caption}>
             {visibleBooks.length} {visibleBooks.length === 1 ? 'libro' : 'libros'}
           </ThemedText>
         </Pressable>
@@ -320,13 +321,13 @@ function DecorArtwork({ id }: { id: ShelfDecorationId }) {
 }
 
 const styles = StyleSheet.create({
-  shelf: { paddingTop: Spacing.two, paddingBottom: boardFootprint },
+  shelf: { paddingTop: Spacing.one, paddingBottom: boardFootprint },
   headingRow: {
-    flexDirection: 'row', alignItems: 'center', minHeight: Layout.minimumTouchTarget,
+    flexDirection: 'row', alignItems: 'center',
     gap: Spacing.two, paddingHorizontal: Spacing.two,
   },
-  heading: { flex: 1, flexDirection: 'row', alignItems: 'baseline', gap: Spacing.two },
-  headingName: { flexShrink: 1 },
+  heading: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 32, gap: Spacing.two },
+  headingName: { ...Typography.caption, flexShrink: 1, opacity: 0.9 },
   editActions: { flexDirection: 'row', width: Layout.minimumTouchTarget * 2 },
   editActionsFrame: { ...StyleSheet.absoluteFill, borderWidth: Borders.subtle, borderRadius: Radii.small },
   editAction: { width: Layout.minimumTouchTarget, height: Layout.minimumTouchTarget },

@@ -7,7 +7,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Button } from '@/components/ui';
 import { lookupAuthorWorks, type AuthorWork } from '@/features/library/open-library';
 import { useTheme } from '@/hooks/use-theme';
-import { Borders, Radii, Spacing } from '@/theme';
+import { Borders, Radii, Spacing, Typography } from '@/theme';
 
 export function RelatedAuthorBooks({ author, authorId, title, workKey, language }: {
   author: string; authorId: string | null; title: string; workKey: string | null; language: string | null;
@@ -30,7 +30,7 @@ export function RelatedAuthorBooks({ author, authorId, title, workKey, language 
   }, [author, authorId, title, workKey, language, attempt]);
 
   return <View style={styles.section}>
-    <ThemedText type="subtitle" accessibilityRole="header">Más del mismo autor</ThemedText>
+    <ThemedText type="subtitle" accessibilityRole="header" style={Typography.subtitle}>Más del mismo autor</ThemedText>
     {error ? <>
       <ThemedText type="small" themeColor="textMuted">No se pudieron cargar las sugerencias de Open Library.</ThemedText>
       <Button title="Reintentar" variant="secondary" size="small" onPress={() => setAttempt((value) => value + 1)} style={styles.retry} />

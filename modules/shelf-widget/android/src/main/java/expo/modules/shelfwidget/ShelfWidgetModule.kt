@@ -21,7 +21,7 @@ class ShelfSnapshot(context: Context, appContext: AppContext) : ExpoView(context
     check(width > 0 && height > 0)
     // Stay well below the launcher's bitmap budget even on low-resolution phones.
     val metrics = resources.displayMetrics
-    val pixels = min(480000.0, metrics.widthPixels.toDouble() * metrics.heightPixels * .7)
+    val pixels = min(960000.0, metrics.widthPixels.toDouble() * metrics.heightPixels * .7)
     val scale = min(1.0, sqrt(pixels / width / height)).toFloat()
     val w = (width * scale).toInt().coerceAtLeast(1)
     val h = (height * scale).toInt().coerceAtLeast(1)

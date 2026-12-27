@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import { localDateKey } from '@/features/profile/reading-streak';
+import { localDateKey, shiftDateKey } from '@/features/profile/reading-streak';
 import {
   cabinetDecorationIds, shelfDecorationIds, type CabinetDecorationId, type ShelfDecorationId, type ShelfDecorations,
   type ShelfGrouping, type ShelfItemKey, type ShelfKey, type ShelfOrders, type ShelfPresentation,
@@ -536,6 +536,17 @@ export async function saveBookReadingSession(bookId: string, id: string, started
      WHERE excluded.seconds > book_reading_sessions.seconds`,
     id, bookId, localDateKey(new Date(startedAt)), startedAt, seconds,
   );
+}
+
+export async function getWeeklyReadingMinutes() {
+  const db = await database();
+  const now = new Date();
+  const today = localDateKey(now);
+  const monday = shiftDateKey(today, -((now.getDay() + 6) % 7));
+  const row = await db.getFirstAsync<{ seconds: number }>(
+    'SELECT COALESCE(SUM(seconds), 0) AS seconds FROM duel_days WHERE date BETWEEN ? AND ?', monday, today,
+  );
+  return Math.floor((row?.seconds ?? 0) / 60);
 }
 
 export async function getBookReadingTimeByDay(bookId: string): Promise<BookReadingTimeDay[]> {

@@ -23,9 +23,8 @@ export function getLibraryGridLayout(width: number, androidPortrait = false) {
   const gridPadding = wide ? LibraryContentPadding : Spacing.three;
   const cellHorizontalPadding = wide ? Spacing.three : Spacing.one + 2;
   const availableWidth = Math.max(0, width - gridPadding * 2);
-  // Leave room for four actions below each portrait cover.
   const columns = androidPortrait
-    ? Math.max(2, Math.min(5, Math.floor(availableWidth / (134 + 2 * cellHorizontalPadding))))
+    ? Math.max(3, Math.min(5, Math.floor(availableWidth / (134 + 2 * cellHorizontalPadding))))
     : width >= 700 ? 5 : width >= 500 ? 4 : 3;
   const cellWidth = Math.floor((availableWidth / columns) * (wide && !androidPortrait ? 0.9 : 1));
   const gridHorizontalMargin = Math.max(gridPadding, Math.floor((width - cellWidth * columns) / 2));

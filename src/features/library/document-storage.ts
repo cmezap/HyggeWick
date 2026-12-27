@@ -343,7 +343,7 @@ function describeImportException(error: unknown) {
   return { name: typeof error, message: String(error) };
 }
 
-export async function removeImportedDocument(document: ImportedDocument) {
+export async function removeImportedDocument(document: Pick<ImportedDocument, 'id'>) {
   const book = await getBookById(document.id);
   if (!book) return;
   const file = new File(book.filePath);

@@ -126,7 +126,8 @@ export default function LibraryScreen() {
   const coverInset = gridHorizontalMargin + cellHorizontalPadding;
   const coverSpan = Math.max(0, columns * cellWidth - 2 * cellHorizontalPadding);
   const actionCount = androidPortrait ? 4 : 3;
-  const actionSpace = cellWidth - 2 * cellHorizontalPadding - (actionCount - 1) * 2;
+  const actionGap = androidPortrait && cellWidth - 2 * cellHorizontalPadding < 86 ? 0 : 2;
+  const actionSpace = cellWidth - 2 * cellHorizontalPadding - (actionCount - 1) * actionGap;
   const actionWidth = Math.max(20, Math.min(36, Math.floor(actionSpace / actionCount)));
   const actionStyle = [styles.compactIcon, { width: actionWidth }];
 
@@ -532,7 +533,7 @@ export default function LibraryScreen() {
         </View>
 
         {/* Actions row */}
-        <View style={[styles.bookActions, androidPortrait && { justifyContent: 'space-between' }]}>
+        <View style={[styles.bookActions, androidPortrait && { justifyContent: 'space-between', gap: actionGap }]}>
           <IconButton
             style={actionStyle}
             accessibilityLabel={item.isFavorite ? `Quitar ${item.title} de favoritos` : `Añadir ${item.title} a favoritos`}
@@ -635,6 +636,19 @@ export default function LibraryScreen() {
         <ThemedText type="small" themeColor="textSecondary" style={[styles.categoryLabel, compactPortrait && styles.phoneLabel]}>{sortLabel}</ThemedText>
       </Pressable>
   ) : null;
+  const widgetButton = openWidget && !shelfError && allShelves.length > 0 ? (
+    <Pressable accessibilityRole="button" accessibilityLabel="Añadir estante como widget"
+      disabled={savingShelves.size > 0 || Object.keys(shelfDrafts).length > 0}
+      onPress={() => openWidget({ id: 0, sort, compact: !isWide, width: widgetWidth })}
+      style={[styles.pill, styles.categoryPill, compactPortrait && styles.phoneChip, {
+        borderColor: theme.borderEmphasized, opacity: savingShelves.size || Object.keys(shelfDrafts).length ? .5 : 1,
+      }]}>
+      <SymbolView name={{ ios: 'square.grid.2x2', android: 'widgets', web: 'widgets' }}
+        size={16} tintColor={theme.accentLavender} accessible={false} />
+      <ThemedText type="smallBold" themeColor="accentLavender">Widget</ThemedText>
+    </Pressable>
+  ) : null;
+
   const controls = viewPreferences && (!loading || books.length > 0) ? (
     <View style={styles.controlsBlock}>
       {/* Search */}
@@ -717,7 +731,7 @@ export default function LibraryScreen() {
         </View>
       </View>
       {viewMode === 'shelves' && (!compactPortrait || books.length > 0) ? (
-        <View style={styles.groupingRow}>
+        <View style={[styles.groupingRow, compactPortrait && styles.phoneGrouping]}>
           {!compactPortrait && <ThemedText type="small" themeColor="textSecondary">Agrupar por</ThemedText>}
           {shelfGroupingOptions.map(({ value, label }) => {
             const selected = value === shelfGrouping;
@@ -725,6 +739,7 @@ export default function LibraryScreen() {
               <Pressable
                 key={value}
                 accessibilityRole="button"
+                hitSlop={compactPortrait ? { top: 5, bottom: 5 } : undefined}
                 accessibilityLabel={`Agrupar estantes por ${label.toLocaleLowerCase('es')}`}
                 accessibilityState={{ selected }}
                 onPress={() => changeViewPreferences({ shelfGrouping: value })}
@@ -733,28 +748,19 @@ export default function LibraryScreen() {
                   backgroundColor: selected ? theme.surfaceSelected : 'transparent',
                 }]}
               >
-                <ThemedText type={selected ? 'smallBold' : 'small'} themeColor={selected ? 'accentLavender' : 'textSecondary'}>
+                <ThemedText type={selected ? 'smallBold' : 'small'} themeColor={selected ? 'accentLavender' : 'textSecondary'}
+                  numberOfLines={1} adjustsFontSizeToFit style={compactPortrait && styles.phoneLabel}>
                   {compactPortrait && value === 'reading-state' ? 'Estado' : label}
                 </ThemedText>
               </Pressable>
             );
           })}
-          {openWidget && !shelfError && allShelves.length > 0 && (
-            <Pressable accessibilityRole="button" accessibilityLabel="Añadir estante como widget"
-              disabled={savingShelves.size > 0 || Object.keys(shelfDrafts).length > 0}
-              onPress={() => openWidget({ id: 0, sort, compact: !isWide, width: widgetWidth })}
-              style={[styles.pill, styles.categoryPill, compactPortrait && styles.phoneChip, {
-                borderColor: theme.borderEmphasized, opacity: savingShelves.size || Object.keys(shelfDrafts).length ? .5 : 1,
-              }]}>
-              <SymbolView name={{ ios: 'square.grid.2x2', android: 'widgets', web: 'widgets' }}
-                size={16} tintColor={theme.accentLavender} accessible={false} />
-              <ThemedText type="smallBold" themeColor="accentLavender">Widget</ThemedText>
-            </Pressable>
-          )}
+          {!compactPortrait && widgetButton}
           {!shelfError && allShelves.length > 0 ? (
             <Pressable
               accessibilityRole="button"
               disabled={savingShelves.size > 0}
+              hitSlop={compactPortrait ? { top: 5, bottom: 5 } : undefined}
               onPress={() => setDecorationPicker(true)}
               style={[styles.pill, styles.categoryPill, styles.decorateControl, compactPortrait && styles.phoneChip, {
                 backgroundColor: theme.surfaceSelected, borderColor: theme.borderEmphasized,
@@ -762,8 +768,9 @@ export default function LibraryScreen() {
               }]}
             >
               <SymbolView name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
-                size={16} tintColor={theme.accentLavender} accessible={false} />
-              <ThemedText type="smallBold" themeColor="accentLavender">Decorar</ThemedText>
+                size={compactPortrait ? 14 : 16} tintColor={theme.accentLavender} accessible={false} />
+              <ThemedText type="smallBold" themeColor="accentLavender" numberOfLines={1} adjustsFontSizeToFit
+                style={compactPortrait && [styles.phoneLabel, { flexShrink: 1 }]}>Decorar</ThemedText>
             </Pressable>
           ) : null}
         </View>
@@ -907,6 +914,9 @@ export default function LibraryScreen() {
           }}
           ListHeaderComponent={header}
           ListEmptyComponent={shelfListEmpty}
+          ListFooterComponent={compactPortrait && shelves.length > 0 && widgetButton ? (
+            <View style={styles.widgetFooter}>{widgetButton}</View>
+          ) : undefined}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
           initialNumToRender={4}
@@ -1063,7 +1073,9 @@ const styles = StyleSheet.create({
   phoneControls: { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch' },
   phoneFilters: { width: '100%', alignItems: 'center', gap: 6 },
   phoneFilter: { flexBasis: '47%', flexGrow: 1, minWidth: 0, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 14 },
-  phoneChip: { paddingHorizontal: 10 },
+  phoneGrouping: { flexWrap: 'nowrap' },
+  phoneChip: { minHeight: 34, paddingHorizontal: 8, flexShrink: 1 },
+  widgetFooter: { alignItems: 'center', paddingVertical: Spacing.three },
   phoneDisplay: { width: '100%', flexWrap: 'nowrap' },
   phoneModes: { width: '100%', flexWrap: 'nowrap', padding: 3, borderRadius: 18 },
   phoneMode: { flex: 1, minWidth: 0, justifyContent: 'center', paddingHorizontal: 4, borderRadius: 15 },

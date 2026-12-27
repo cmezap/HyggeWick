@@ -5,7 +5,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Layout, Radii, Spacing } from '@/theme';
 import { useTheme } from '@/hooks/use-theme';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'goldPill';
 export type ButtonSize = 'small' | 'medium';
 
 export type ButtonProps = Omit<PressableProps, 'children' | 'disabled'> & {
@@ -44,7 +44,7 @@ export function Button({
     ? theme.textDisabled
     : variant === 'primary'
       ? theme.textOnAccent
-      : variant === 'ghost'
+      : variant === 'ghost' || variant === 'goldPill'
         ? theme.accent
         : theme.text;
 
@@ -69,6 +69,7 @@ export function Button({
         styles.button,
         styles[size],
         { backgroundColor, borderColor, borderWidth },
+        variant === 'goldPill' && styles.goldPill,
         state.pressed && !unavailable && styles.pressed,
         typeof style === 'function' ? style(state) : style,
       ]}>
@@ -78,7 +79,7 @@ export function Button({
         <>
           {icon ? <View style={styles.icon}>{icon}</View> : null}
           <ThemedText type="smallBold" style={{ color: foregroundColor }}>
-            {title}
+            {variant === 'goldPill' ? '✦  ' : ''}{title}
           </ThemedText>
         </>
       )}
@@ -95,6 +96,10 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     paddingHorizontal: Spacing.four,
     borderRadius: Radii.medium,
+  },
+  goldPill: {
+    backgroundColor: 'transparent', borderColor: '#E7B457', borderWidth: 1, borderRadius: Radii.pill,
+    minWidth: 0, minHeight: 34, paddingHorizontal: 13, paddingVertical: 4,
   },
   small: { minHeight: Layout.minimumTouchTarget },
   medium: { minHeight: Layout.standardTouchTarget },

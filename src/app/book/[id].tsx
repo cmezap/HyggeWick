@@ -1,7 +1,7 @@
 import { useAppViewport } from '@/components/app-viewport';
 import { Stack, useFocusEffect, useLocalSearchParams, usePathname, useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, Platform, Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -18,6 +18,7 @@ import { ThemedView } from '@/components/themed-view';
 import { ReadingNoteEditor } from '@/components/reading-note-editor';
 import { Button, IconButton } from '@/components/ui';
 import { SurfaceScheme, useTheme } from '@/hooks/use-theme';
+import { removeImportedDocument } from '@/features/library/document-storage';
 import { formatReadingTime, getBookById, getBookReadingTimeByDay, setBookFavorite, setBookReadingState, type Book, type BookReadingTimeDay, type ReadingState } from '@/features/library/book-repository';
 import { deleteFavoriteQuote, getFavoriteQuotes, type FavoriteQuote } from '@/features/library/quote-repository';
 import { combineReadingFragments } from '@/features/library/fragment-repository';
@@ -49,8 +50,9 @@ function BookDetail({ id }: { id: string }) {
   const pathname = usePathname();
   const [summaryBanner] = useState(() => summaryBanners[Math.floor(Math.random() * summaryBanners.length)]);
   const { width: screenWidth, fontScale } = useAppViewport();
+  const screen = useWindowDimensions();
+  const phone = Math.min(screen.width, screen.height) < 600;
   const contentWidth = Math.max(0, Math.min(1080, screenWidth - 2 * Spacing.four));
-  const wideSummary = contentWidth / fontScale >= 820;
   const compactSummary = contentWidth / fontScale < 410;
   const pairedActivity = contentWidth / fontScale >= 660;
   const activityWidth = pairedActivity ? Math.floor((contentWidth - Spacing.three) * 0.6) : contentWidth;
@@ -65,6 +67,7 @@ function BookDetail({ id }: { id: string }) {
   const [activeSection, setActiveSection] = useState<DetailSection>('resumen');
   const [memoryFilter, setMemoryFilter] = useState<MemoryKind | null>(null);
   const [book, setBook] = useState<Book | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const [savingReadingState, setSavingReadingState] = useState<ReadingState | null>(null);
   const readingStateWrite = useRef(false);
@@ -289,6 +292,25 @@ function BookDetail({ id }: { id: string }) {
     setNoteEditorVisible(false);
   };
 
+  const confirmDeleteBook = () => {
+    if (!book || deleting) return;
+    Alert.alert('Eliminar libro',
+      `¿Eliminar «${book.title}» de HyggeWick? Se borrarán la copia importada, el progreso, las notas, los fragmentos y los marcadores. Esta acción no se puede deshacer.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Eliminar', style: 'destructive', onPress: async () => {
+          setDeleting(true);
+          try {
+            await removeImportedDocument(book);
+            goBack();
+          } catch {
+            setDeleting(false);
+            Alert.alert('No se pudo eliminar el libro', 'Inténtalo de nuevo.');
+          }
+        } },
+      ]);
+  };
+
   const toggleFavorite = async () => {
     if (!book) return;
     const next = !book.isFavorite;
@@ -360,17 +382,19 @@ function BookDetail({ id }: { id: string }) {
         if (current !== activeSection) setActiveSection(current);
       }} scrollEventThrottle={120}>
       <View style={[styles.content, { width: contentWidth }]}>
-        <View onLayout={recordSectionOffset('resumen')} style={[styles.summary, wideSummary && styles.summaryWide]}>
-          <Image source={summaryBanner} contentFit="cover" contentPosition="left center"
-            style={[StyleSheet.absoluteFill, styles.summaryArtwork]} accessible={false} />
-          <LinearGradient colors={[theme.background, `${theme.background}00`, theme.background]}
-            locations={compactSummary ? [0, 0.12, 1] : [0, 0.08, 0.68]}
-            start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
-            style={StyleSheet.absoluteFill} pointerEvents="none" />
-          <LinearGradient colors={[theme.background, `${theme.background}00`, `${theme.background}00`, theme.background]}
-            locations={compactSummary ? [0, 0.08, 0.26, 0.7] : [0, 0.12, 0.8, 1]}
-            style={StyleSheet.absoluteFill} pointerEvents="none" />
-          <View style={[styles.hero, wideSummary && styles.heroWide, compactSummary && styles.heroCompact]}>
+        <View onLayout={recordSectionOffset('resumen')} style={styles.summary}>
+          {/* The artwork occupies the left third of each 3:1 banner. */}
+          <View pointerEvents="none" style={[styles.summaryArtwork, phone && styles.phoneArtwork]}>
+            <Image source={summaryBanner} contentFit="cover" contentPosition="left center"
+              style={[StyleSheet.absoluteFill, !phone && styles.tabletArtworkZoom]} accessible={false} />
+            <LinearGradient colors={[theme.background, `${theme.background}00`, `${theme.background}00`, theme.background]}
+              locations={phone ? [0, 0.42, 0.74, 1] : [0, 0.22, 0.86, 1]}
+              start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }}
+              style={StyleSheet.absoluteFill} />
+            <LinearGradient colors={[theme.background, `${theme.background}00`, `${theme.background}00`, theme.background]}
+              locations={phone ? [0, 0.18, 0.52, 1] : [0, 0.1, 0.72, 1]} style={StyleSheet.absoluteFill} />
+          </View>
+          <View style={[styles.hero, compactSummary && styles.heroCompact]}>
             <BookCover book={book} style={[styles.cover, compactSummary && styles.coverCompact]} />
             <View style={[styles.heroCopy, compactSummary && styles.heroCopyCompact]}>
               <ThemedText type="smallBold" themeColor="accent" style={styles.eyebrow}>TU BIBLIOTECA · {book.readingState === 'finished' ? 'TERMINADO' : book.readingState === 'reading' ? 'EN LECTURA' : 'PENDIENTE'}</ThemedText>
@@ -389,8 +413,13 @@ function BookDetail({ id }: { id: string }) {
                     onPress={() => setCategoryPickerOpen(true)}
                     icon={<BookCategoryIcon assigned={book.categoryId !== null} color={book.categoryId === null ? theme.textSecondary : theme.accentSoft} />}
                   />
+                  <IconButton accessibilityLabel="Editar libro" variant="subtle" onPress={editBook} disabled={deleting}
+                    icon={<SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} size={21} tintColor={theme.textSecondary} />} />
+                  <IconButton accessibilityLabel="Eliminar libro" variant="subtle" onPress={confirmDeleteBook}
+                    disabled={deleting} accessibilityState={{ busy: deleting }}
+                    icon={deleting ? <ActivityIndicator size="small" color={theme.error} /> :
+                      <SymbolView name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }} size={21} tintColor={theme.error} />} />
                 </View>
-                <Button title="Editar" variant="secondary" onPress={editBook} />
               </View>
               <View style={styles.readingStateActions}>
                 <ThemedText type="smallBold" themeColor="textSecondary">Estado de lectura</ThemedText>
@@ -409,25 +438,25 @@ function BookDetail({ id }: { id: string }) {
               </View>
             </View>
           </View>
-
-          {hasReadingProgress ? <View style={[styles.progressSection, wideSummary && styles.progressWide, styles.panel, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
-            <View style={styles.sectionHeading}>
-              <SymbolView name={{ ios: 'safari', android: 'explore', web: 'explore' }} size={36}
-                tintColor={theme.accent} accessible={false} />
-              <ThemedText type="subtitle" accessibilityRole="header">Tu recorrido</ThemedText>
-            </View>
-            <View style={styles.statsRow}>
-              <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250)} style={styles.stat}><ThemedText style={[styles.statValue, { color: theme.accent }]}>{Math.round(book.readingProgress * 100)}%</ThemedText><ThemedText type="small" themeColor="textMuted">completado</ThemedText></Animated.View>
-              <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250).delay(35)} style={styles.stat}><ThemedText style={styles.statValue}>{book.currentPage}{book.totalPages ? <ThemedText style={styles.statTotal}> / {book.totalPages}</ThemedText> : null}</ThemedText><ThemedText type="small" themeColor="textMuted">página</ThemedText></Animated.View>
-              <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250).delay(70)} style={styles.stat}><ThemedText style={styles.statValue}>{formatReadingTime(book.readingTimeSeconds ?? 0, true)}</ThemedText><ThemedText type="small" themeColor="textMuted">tiempo acumulado</ThemedText></Animated.View>
-              <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250).delay(105)} style={styles.stat}><ThemedText style={styles.statValueSmall}>{book.lastOpenedAt ? new Date(book.lastOpenedAt).toLocaleDateString('es-CO') : '—'}</ThemedText><ThemedText type="small" themeColor="textMuted">última sesión</ThemedText></Animated.View>
-            </View>
-            <View style={[styles.progressTrack, { backgroundColor: theme.progressTrack }]}><Animated.View style={[styles.progressFill, animatedProgressStyle, { backgroundColor: theme.accent }]} /></View>
-          </View> : null}
         </View>
 
+        {hasReadingProgress ? <View style={[styles.progressSection, styles.panel, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
+          <View style={styles.sectionHeading}>
+            <SymbolView name={{ ios: 'safari', android: 'explore', web: 'explore' }} size={36}
+              tintColor={theme.accent} accessible={false} />
+            <ThemedText type="subtitle" accessibilityRole="header" style={Typography.subtitle}>Tu recorrido</ThemedText>
+          </View>
+          <View style={styles.statsRow}>
+            <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250)} style={styles.stat}><ThemedText style={[styles.statValue, { color: theme.accent }]}>{Math.round(book.readingProgress * 100)}%</ThemedText><ThemedText type="small" themeColor="textMuted">completado</ThemedText></Animated.View>
+            <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250).delay(35)} style={styles.stat}><ThemedText style={styles.statValue}>{book.currentPage}{book.totalPages ? <ThemedText style={styles.statTotal}> / {book.totalPages}</ThemedText> : null}</ThemedText><ThemedText type="small" themeColor="textMuted">página</ThemedText></Animated.View>
+            <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250).delay(70)} style={styles.stat}><ThemedText style={styles.statValue}>{formatReadingTime(book.readingTimeSeconds ?? 0, true)}</ThemedText><ThemedText type="small" themeColor="textMuted">tiempo acumulado</ThemedText></Animated.View>
+            <Animated.View entering={reduceMotion ? undefined : FadeInUp.duration(250).delay(105)} style={styles.stat}><ThemedText style={styles.statValueSmall}>{book.lastOpenedAt ? new Date(book.lastOpenedAt).toLocaleDateString('es-CO') : '—'}</ThemedText><ThemedText type="small" themeColor="textMuted">última sesión</ThemedText></Animated.View>
+          </View>
+          <View style={[styles.progressTrack, { backgroundColor: theme.progressTrack }]}><Animated.View style={[styles.progressFill, animatedProgressStyle, { backgroundColor: theme.accent }]} /></View>
+        </View> : null}
+
         {book.description ? <View style={[styles.section, styles.descriptionSection]}>
-          <ThemedText type="subtitle">Sobre esta historia</ThemedText>
+          <ThemedText type="subtitle" accessibilityRole="header" style={Typography.subtitle}>Sobre esta historia</ThemedText>
           <ThemedText themeColor="textSecondary" style={styles.description}>{book.description}</ThemedText>
         </View> : null}
 
@@ -444,7 +473,7 @@ function BookDetail({ id }: { id: string }) {
             </View>
             <View style={styles.sectionHeading}>
               <SymbolView name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }} size={21} tintColor={theme.accent} />
-              <ThemedText type="subtitle" accessibilityRole="header">Constelación de lectura</ThemedText>
+              <ThemedText type="subtitle" accessibilityRole="header" style={Typography.subtitle}>Constelación de lectura</ThemedText>
             </View>
             <View onLayout={({ nativeEvent }) => {
               chartLayout.current = nativeEvent.layout;
@@ -458,7 +487,7 @@ function BookDetail({ id }: { id: string }) {
           </View>
 
           <View onLayout={recordSectionOffset('diario')} style={[styles.section, styles.panel, pairedActivity && styles.diaryWide, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
-            <ThemedText type="subtitle" accessibilityRole="header">Diario de lectura</ThemedText>
+            <ThemedText type="subtitle" accessibilityRole="header" style={Typography.subtitle}>Diario de lectura</ThemedText>
             {activityError ? <ThemedText type="small" themeColor="error">No se pudo cargar el diario.</ThemedText> : readingDays.length ? <View>
               {readingDays.slice(0, showFullDiary ? 8 : 3).map((day) => <View key={day.date} style={[styles.timelineEntry, { borderBottomColor: theme.divider }]}>
                 <SymbolView name={{ ios: 'calendar', android: 'calendar_month', web: 'calendar_month' }} size={18} tintColor={theme.accentSoft} />
@@ -485,21 +514,28 @@ function BookDetail({ id }: { id: string }) {
         </View>
 
         <View onLayout={recordSectionOffset('recuerdos')} style={[styles.section, styles.panel, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
-          <ThemedText type="subtitle" accessibilityRole="header">{showFullCollection && hasMemories ? 'Recuerdos' : 'Fragmentos'}</ThemedText>
+          <ThemedText type="subtitle" accessibilityRole="header" style={Typography.subtitle}>{showFullCollection && hasMemories ? 'Recuerdos' : 'Fragmentos'}</ThemedText>
           {hasMemories ? <View style={styles.memoryCounts}>
             {([
               ['Fragmento', 'Fragmentos', fragments.length, 'highlighter', 'ink_highlighter', theme.success],
               ['Nota', 'Notas', notes.length, 'pencil', 'edit_note', theme.accentLavender],
               ['Marcador', 'Marcadores', bookmarks.length, 'bookmark', 'bookmark', theme.accentLavender],
-            ] as const).map(([kind, label, count, iosSymbol, nativeSymbol, color], index) => <View key={kind} style={styles.memoryCountCell}>
-              {index > 0 ? <View style={[styles.memoryCountDivider, { backgroundColor: theme.divider }]} /> : null}
-              <Pressable accessibilityRole="button" accessibilityLabel={`${count} ${label.toLowerCase()}`} accessibilityState={{ selected: memoryFilter === kind }}
-                onPress={() => { setShowFullCollection(true); setMemoryFilter(memoryFilter === kind ? null : kind); }} style={styles.memoryCountButton}>
-                <SymbolView name={{ ios: iosSymbol, android: nativeSymbol, web: nativeSymbol }} size={16} tintColor={color} />
-                <ThemedText style={[styles.memoryCountValue, { color: theme.text }]}>{count}</ThemedText>
-                <ThemedText type="small" style={{ color: theme.textMuted }}>{label}</ThemedText>
-              </Pressable>
-            </View>)}
+            ] as const).map(([kind, label, count, iosSymbol, nativeSymbol, color], index) => {
+              const selected = memoryFilter === kind;
+              return <View key={kind} style={styles.memoryCountCell}>
+                {index > 0 ? <View style={[styles.memoryCountDivider, phone && styles.phoneDivider, { backgroundColor: theme.divider }]} /> : null}
+                <Pressable accessibilityRole="button" accessibilityLabel={`${count} ${label.toLowerCase()}`} accessibilityState={{ selected: selected }}
+                  onPress={() => { setShowFullCollection(true); setMemoryFilter(selected ? null : kind); }}
+                  style={[styles.memoryCountButton, phone && styles.phoneCountButton]}>
+                  <View style={styles.countRow}>
+                    <SymbolView name={{ ios: iosSymbol, android: nativeSymbol, web: nativeSymbol }} size={16} tintColor={selected ? styles.activeMemory.color : color} style={selected && styles.activeMemoryIcon} />
+                    <ThemedText numberOfLines={1} adjustsFontSizeToFit style={[styles.memoryCountValue, phone && styles.phoneCountValue, selected && styles.activeMemory]}>{count}</ThemedText>
+                  </View>
+                  <ThemedText type="small" themeColor="textMuted" numberOfLines={1} adjustsFontSizeToFit
+                    style={[phone && styles.phoneCountLabel, selected && styles.activeMemory]}>{label}</ThemedText>
+                </Pressable>
+              </View>;
+            })}
           </View> : null}
           {memoriesLoading ? <View style={styles.quotesLoading}><ActivityIndicator color={theme.accent} /></View> : null}
           {!memoriesLoading && (!showFullCollection || !hasMemories) && !fragments.length && !quotesError && !highlightsError ? <View style={styles.fragmentInvitation}>
@@ -580,10 +616,10 @@ const styles = StyleSheet.create({
   scrollContent: { flexGrow: 1, paddingHorizontal: Spacing.four, paddingVertical: Spacing.five },
   content: { alignSelf: 'center', gap: Spacing.five },
   summary: { gap: Spacing.four, padding: Spacing.three, overflow: 'hidden' },
-  summaryArtwork: { opacity: 0.64, transformOrigin: 'left center', transform: [{ scale: 1.12 }] },
-  summaryWide: { flexDirection: 'row', alignItems: 'center' },
+  summaryArtwork: { position: 'absolute', top: 0, right: 0, height: '100%', aspectRatio: 1.12, maxWidth: '72%', opacity: 0.8, overflow: 'hidden' },
+  tabletArtworkZoom: { transform: [{ scale: 1.2 }] },
+  phoneArtwork: { height: 306.13, maxHeight: '100%', maxWidth: '93.61%' },
   hero: { minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
-  heroWide: { flex: 1 },
   heroCompact: { flexDirection: 'column', alignItems: 'stretch' },
   cover: { width: 146, alignSelf: 'center', borderRadius: Radii.medium, flexShrink: 0 },
   coverCompact: { width: 130, alignSelf: 'flex-start' },
@@ -609,8 +645,7 @@ const styles = StyleSheet.create({
   constellationCornerBottom: { position: 'absolute', bottom: 4, left: 4, width: 100, aspectRatio: 1.5, opacity: 0.24, transform: [{ rotate: '180deg' }] },
   section: { gap: Spacing.two }, descriptionSection: { maxWidth: 760 }, description: { lineHeight: 25 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: Spacing.two },
-  progressSection: { flexShrink: 1, gap: Spacing.three },
-  progressWide: { width: '38%' },
+  progressSection: { gap: Spacing.three },
   statsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: Spacing.three, columnGap: Spacing.two },
   stat: { flexGrow: 1, flexBasis: 132, gap: 2 },
   statValue: { fontFamily: Typography.literary.fontFamily, fontSize: 26, lineHeight: 32 },
@@ -623,6 +658,13 @@ const styles = StyleSheet.create({
   memoryCounts: { flexDirection: 'row', alignItems: 'stretch', justifyContent: 'space-between', marginVertical: Spacing.one },
   memoryCountCell: { flex: 1, flexDirection: 'row', justifyContent: 'center' },
   memoryCountDivider: { width: 1, alignSelf: 'stretch', marginRight: Spacing.two },
+  activeMemory: { color: '#FFDC88', textShadowColor: '#FFB45299', textShadowRadius: 6, textShadowOffset: { width: 0, height: 0 } },
+  activeMemoryIcon: { borderRadius: 8, boxShadow: '0 0 9px 1px #FFB45266' },
+  phoneDivider: { position: 'absolute', left: 0, top: 4, bottom: 4, marginRight: 0 },
+  phoneCountButton: { flex: 1, flexDirection: 'column', flexWrap: 'nowrap', gap: 3, minHeight: 54 },
+  countRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, maxWidth: '100%' },
+  phoneCountValue: { flexShrink: 1, fontSize: 18, lineHeight: 24, fontVariant: ['tabular-nums'] },
+  phoneCountLabel: { width: '100%', textAlign: 'center', fontSize: 12, lineHeight: 17 },
   memoryCountButton: { minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 5, paddingVertical: Spacing.one, paddingHorizontal: 2 },
   memoryCountValue: { fontFamily: Typography.literary.fontFamily, fontSize: 21, lineHeight: 25 },
   quotesLoading: { minHeight: 64, alignItems: 'center', justifyContent: 'center' },

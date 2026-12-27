@@ -49,8 +49,4 @@ export const shelfDecorationArt: Record<ShelfDecorationId, { label: string; sour
     label: 'Giratiempo', source: require('../../assets/images/shelf-decor/magical-companions/giratiempo.png'),
     light: { color: '#FFC381', x: 0.49, y: 0.42, spread: 1.8, opacity: 0.22 },
   },
-  'ceramic-cat': { label: 'Gato de cerámica', source: require('../../assets/images/shelf-decor/ceramic-cat.png') },
-  'desert-succulent': { label: 'Suculenta', source: require('../../assets/images/shelf-decor/desert-succulent.png') },
-  'vintage-camera': { label: 'Cámara vintage', source: require('../../assets/images/shelf-decor/vintage-camera.png') },
-  'mini-gramophone': { label: 'Gramófono', source: require('../../assets/images/shelf-decor/mini-gramophone.png') },
 };

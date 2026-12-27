@@ -9,30 +9,22 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { Pressable, StyleSheet, View, type PressableInstance } from 'react-native';
+import { useWindowDimensions, Pressable, StyleSheet, View, type PressableInstance } from 'react-native';
+import Animated, { useAnimatedStyle, useDerivedValue, useReducedMotion, withTiming } from 'react-native-reanimated';
 import type { ReactNode, Ref } from 'react';
 import { usePathname, type Href } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
-import { Borders, Colors, Layout, Radii, Spacing } from '@/theme';
+import { Borders, Colors, Layout, Radii, Spacing, Typography } from '@/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { sidebarWidth, useAppViewport } from '@/components/app-viewport';
 
 type Destination = 'home' | 'library' | 'activity' | 'profile';
 
-const sidebarRunes = require('../../assets/images/sidebar-runes.png');
-
-const destinationIcons = {
-  home: { ios: 'house.fill', android: 'home', web: 'home' },
-  library: { ios: 'books.vertical.fill', android: 'library_books', web: 'menu_book' },
-  activity: { ios: 'chart.bar.fill', android: 'auto_graph', web: 'insights' },
-  profile: { ios: 'person.crop.circle.fill', android: 'account_circle', web: 'account_circle' },
-} as const;
-
 export function ResponsiveAppTabs() {
   const { sidebar: isWide, padding } = useAppViewport();
   const pathname = usePathname();
-  const isImmersiveScreen = pathname === '/pdf-poc' || pathname === '/reader' || pathname.startsWith('/metadata/') || pathname.startsWith('/book/');
+  const isImmersiveScreen = pathname === '/duel' || pathname === '/pdf-poc' || pathname === '/reader' || pathname.startsWith('/metadata/') || pathname.startsWith('/book/');
   const theme = useTheme();
 
   return (
@@ -41,7 +33,8 @@ export function ResponsiveAppTabs() {
         style={[
           styles.safeArea,
           isWide && styles.wideLayout,
-          padding,
+          pathname !== '/duel' && padding,
+          !isWide && !isImmersiveScreen && { paddingBottom: 0 },
           { backgroundColor: theme.background },
         ]}>
         <TabSlot style={styles.content} />
@@ -61,12 +54,71 @@ export function ResponsiveAppTabs() {
             </TabTrigger>
             <TabTrigger name="pdf-poc" href={'/pdf-poc' as Href} style={styles.hiddenTrigger} />
             <TabTrigger name="reader" href={'/reader' as Href} style={styles.hiddenTrigger} />
+            <TabTrigger name="duel" href={'/duel' as Href} style={styles.hiddenTrigger} />
             <TabTrigger name="metadata" href={'/metadata/[id]' as Href} style={styles.hiddenTrigger} />
             <TabTrigger name="book-detail" href={'/book/[id]' as Href} style={styles.hiddenTrigger} />
           </ResponsiveTabList>
         </TabList>
       </View>
     </Tabs>
+  );
+}
+
+const sidebarRunes = require('../../assets/images/sidebar-runes.png');
+
+const destinationIcons = {
+  home: { ios: 'house', android: 'home', web: 'home' },
+  library: { ios: 'books.vertical', android: 'local_library', web: 'local_library' },
+  activity: { ios: 'chart.bar.fill', android: 'auto_graph', web: 'insights' },
+  profile: { ios: 'person.crop.circle.fill', android: 'account_circle', web: 'account_circle' },
+} as const;
+
+function TabContent({ destination, selected, label, wide }: {
+  wide: boolean;
+  destination: Destination;
+  selected: boolean;
+  label: string;
+}) {
+  const theme = useTheme();
+  const { width, height } = useWindowDimensions();
+  const phone = Math.min(width, height) < 600;
+  const reduced = useReducedMotion();
+  const light = useDerivedValue(() => withTiming(selected ? 1 : 0, {
+    duration: reduced ? 0 : selected ? 155 : 90,
+  }));
+  const fade = useAnimatedStyle(() => ({ opacity: light.value }));
+  const lift = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 + light.value * 0.08 }, { translateY: -light.value }],
+  }));
+  const name = destinationIcons[destination];
+
+  return (
+    <>
+      {!wide && (
+        <Animated.View pointerEvents="none" style={[styles.highlight, fade]}>
+          <LinearGradient colors={['#402858', '#281B40']} style={StyleSheet.absoluteFill} />
+          <ThemedText accessible={false} style={styles.spark}>✦</ThemedText>
+        </Animated.View>
+      )}
+      <Animated.View style={[styles.icon, lift]}>
+        <SymbolView name={name} size={25} tintColor="#BEA2DE" />
+        <Animated.View style={[styles.litIcon, fade]}>
+          <View style={styles.halo} />
+          <SymbolView name={name} size={25} tintColor="#FFDC88" />
+        </Animated.View>
+      </Animated.View>
+      {wide ? (
+        <ThemedText type="small" numberOfLines={1}
+          style={{ color: selected ? theme.accent : theme.textSecondary, fontWeight: selected ? '700' : '500' }}>
+          {label}
+        </ThemedText>
+      ) : (
+        <ThemedText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
+          style={[styles.tabLabel, phone && styles.phoneLabel, selected && styles.selectedLabel]}>
+          {label}
+        </ThemedText>
+      )}
+    </>
   );
 }
 
@@ -86,15 +138,6 @@ function TabButton({
   const theme = useTheme();
   const { ref, style, accessibilityState, ...pressableProps } = props;
   const selected = Boolean(isFocused);
-  const { compactPortrait } = useAppViewport();
-
-  const icon = (
-    <SymbolView
-      name={destinationIcons[destination]}
-      size={compactPortrait ? 24 : 22}
-      tintColor={selected ? (compactPortrait ? Colors.dark.textOnAccent : theme.accent) : theme.textMuted}
-    />
-  );
 
   return (
     <Pressable
@@ -107,28 +150,11 @@ function TabButton({
         typeof style === 'function' ? style(state) : style,
         styles.tabButton,
         wide ? styles.wideTabButton : styles.compactTabButton,
-        compactPortrait && styles.phoneTab,
         selected && wide && { backgroundColor: theme.surfaceSelected },
         selected && wide && { borderLeftColor: theme.accent, borderLeftWidth: Borders.selected },
         state.pressed && styles.pressed,
       ]}>
-      {compactPortrait ? (
-        <View style={styles.iconPill}>
-          {selected && <LinearGradient colors={['#FFE7AA', '#D8B96E']} style={StyleSheet.absoluteFill} />}
-          {icon}
-        </View>
-      ) : icon}
-      <ThemedText
-        type="small"
-        numberOfLines={1}
-        adjustsFontSizeToFit={compactPortrait}
-        minimumFontScale={0.8}
-        style={[compactPortrait && styles.phoneLabel, { color: selected ? theme.accent : theme.textSecondary, fontWeight: selected ? '700' : '500' }]}>
-        {label || children}
-      </ThemedText>
-      {selected && !wide && !compactPortrait && (
-        <View style={[styles.activeIndicator, { backgroundColor: theme.accent }]} />
-      )}
+      <TabContent wide={wide} destination={destination} selected={selected} label={label} />
     </Pressable>
   );
 }
@@ -141,7 +167,8 @@ function ResponsiveTabList({
   ...props
 }: TabListProps & { wide: boolean; hidden: boolean }) {
   const theme = useTheme();
-  const { compactPortrait } = useAppViewport();
+  const { padding } = useAppViewport();
+  const background = usePathname() === '/' ? Colors.light.background : theme.background;
 
   return (
     <View
@@ -150,15 +177,15 @@ function ResponsiveTabList({
         style,
         styles.tabList,
         wide ? styles.sidebar : styles.bottomBar,
-        compactPortrait && styles.phoneBar,
         hidden && styles.hidden,
-        { backgroundColor: wide ? theme.sidebar : theme.navigation },
+        { backgroundColor: wide ? theme.sidebar : background },
         wide && { borderRightColor: theme.divider },
-        !wide && { borderTopColor: theme.divider },
+        !wide && { paddingBottom: padding.paddingBottom + 8 },
       ]}>
-      {compactPortrait && !hidden && (
-        <LinearGradient pointerEvents="none" colors={theme === Colors.dark
-          ? ['#2C2142', '#151125'] : ['#F4EDFC', '#EDE5DA']} style={StyleSheet.absoluteFill} />
+      {!wide && !hidden && (
+        <View pointerEvents="none" style={[styles.barSurface, styles.bottomCorners]}>
+          <LinearGradient colors={['#1D1332', '#130D23']} style={StyleSheet.absoluteFill} />
+        </View>
       )}
       {wide && !hidden ? (
         <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
@@ -199,20 +226,18 @@ const styles = StyleSheet.create({
   wideLayout: { flexDirection: 'row-reverse' },
   content: { flex: 1, minWidth: 0 },
   tabList: { justifyContent: 'center' },
-  bottomBar: {
-    width: '100%',
-    flexDirection: 'row',
-    paddingHorizontal: Spacing.two,
-    paddingTop: Spacing.two,
-    paddingBottom: Spacing.one,
-    borderTopWidth: Borders.subtle,
-  },
-  phoneBar: { paddingHorizontal: 4, paddingVertical: 8, paddingBottom: 8, overflow: 'hidden',
-    borderTopLeftRadius: 24, borderTopRightRadius: 24 },
-  phoneTab: { paddingHorizontal: 0, paddingBottom: 0, gap: 4, minHeight: 54 },
-  iconPill: { width: 58, maxWidth: '100%', height: 32, borderRadius: 18, overflow: 'hidden',
-    alignItems: 'center', justifyContent: 'center' },
-  phoneLabel: { fontSize: 12, lineHeight: 16, maxWidth: '100%' },
+  bottomBar: { width: '100%', flexDirection: 'row', paddingHorizontal: 10, paddingTop: 8 },
+  barSurface: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
+  bottomCorners: { borderTopLeftRadius: 25, borderTopRightRadius: 25 },
+  highlight: { ...StyleSheet.absoluteFill, borderRadius: 20, overflow: 'hidden' },
+  spark: { position: 'absolute', top: 6, right: '17%', fontSize: 9, lineHeight: 12, color: '#FFD992AC' },
+  icon: { width: 26, height: 26, alignItems: 'center', justifyContent: 'center' },
+  litIcon: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
+  halo: { position: 'absolute', width: 15, height: 15, borderRadius: 8, backgroundColor: '#FFBC5438',
+    boxShadow: '0 0 13px 5px #FFB45270' },
+  phoneLabel: { fontSize: 11, lineHeight: 15 },
+  tabLabel: { ...Typography.literary, color: '#D2B8ED', fontSize: 13, lineHeight: 19, maxWidth: '100%' },
+  selectedLabel: { color: '#FFDC88', textShadowColor: '#FFBA5644', textShadowRadius: 6 },
   sidebar: {
     width: sidebarWidth,
     height: '100%',
@@ -253,14 +278,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: Radii.medium,
   },
-  compactTabButton: {
-    flex: 1,
-    flexDirection: 'column',
-    gap: 2,
-    paddingHorizontal: Spacing.one,
-    paddingBottom: 4,
-    position: 'relative',
-  },
+  compactTabButton: { flex: 1, minWidth: 0, minHeight: 58, paddingVertical: 5, gap: 3 },
   wideTabButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -269,14 +287,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     borderRadius: Radii.large,
     minHeight: 46,
-  },
-  activeIndicator: {
-    position: 'absolute',
-    top: 0,
-    left: '20%',
-    right: '20%',
-    height: 2,
-    borderRadius: Radii.pill,
   },
   pressed: { opacity: 0.78 },
   hidden: { display: 'none' },

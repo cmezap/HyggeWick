@@ -3,15 +3,11 @@ import { addDatabaseChangeListener } from 'expo-sqlite';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type PropsWithChildren, type Ref } from 'react';
 import { Alert, AppState, Modal, Platform, Pressable, ScrollView, StyleSheet, View, type ViewProps } from 'react-native';
 
-import { getAllBooks, getBookCategories, getLibraryShelfDecorations, getLibraryShelfLayouts,
-  getLibraryShelfOrders, getLibraryViewPreferences } from '@/features/library/book-repository';
-import { getLibraryShelves, type ShelfKey } from '@/features/library/library-shelves';
-import { getCurrentShelfLayout } from '@/features/library/shelf-layout';
-import { measureShelfRail } from '@/features/library/shelf-rail-layout';
-import { sortLibrary, widgetPages, type SortMode } from '@/features/library/widget-pages';
+import type { ShelfKey } from '@/features/library/library-shelves';
+import type { SortMode } from '@/features/library/widget-pages';
 import { SurfaceScheme } from '@/hooks/use-theme';
 import { PendingArtwork } from './shelf-image';
-import { LibraryShelfRow, shelfDimensions } from './library-shelf';
+import { widgetWidth, catalog, pagesFor, readingLink, WidgetShelf, type Row } from './widget-content';
 import { ThemedText as Text } from './themed-text';
 import { Button } from './ui';
 
@@ -20,32 +16,19 @@ type Snapshot = { save(token: string, page: number): Promise<void> };
 const native = Platform.OS === 'android' ? requireOptionalNativeModule<Bridge>('HyggeShelf') : null;
 const Capture = native && requireNativeView<ViewProps & {ref: Ref<Snapshot>}>('HyggeShelf');
 
-type Target = { id: number; sort: SortMode; compact: boolean; width: number };
+export type Target = { id: number; sort: SortMode; compact: boolean; width: number };
 type Selection = Target & { key: ShelfKey; name: string };
-type Request = { selection: Selection; done?: (success: boolean) => void };
+export type Request = { selection: Selection; preview?: boolean; done?: (success: boolean) => void };
 const Context = createContext<((target: Target) => void) | null>(null);
 export const useShelfWidget = () => useContext(Context);
 
-async function catalog(sort: SortMode) {
-  const [books, categories, layouts, decorations, orders, preferences] = await Promise.all([
-    getAllBooks(), getBookCategories(), getLibraryShelfLayouts(), getLibraryShelfDecorations(),
-    getLibraryShelfOrders(), getLibraryViewPreferences(),
-  ]);
-  const sorted = sortLibrary(books, sort);
-  return (['reading-state', 'category'] as const).flatMap(group =>
-    getLibraryShelves(sorted, categories, group).map((shelf, index) => ({
-      shelf, index, group, books: shelf.books, cabinetDecorations: preferences.cabinetDecorations,
-      layout: getCurrentShelfLayout(layouts[shelf.key], shelf.books, decorations[shelf.key], orders[shelf.key]),
-    })));
-}
-
-type Row = Awaited<ReturnType<typeof catalog>>[number];
-const noop = () => {};
-const readonly = { onAddSection: noop, onOptions: noop, onDecorationOptions: noop, onEdit: noop, onMove: noop, onOpen: noop };
+const DevPreview: typeof import('./widget-preview').WidgetPreview | null =
+  __DEV__ && native ? require('./widget-preview').WidgetPreview : null;
 
 function Picker({ target, close, submit }: {
   target: Target; close: () => void; submit: (request: Request) => void;
 }) {
+  const [preview, setPreview] = useState(false);
   const [rows, setRows] = useState<Row[]>();
   const [key, select] = useState<ShelfKey>();
   const [busy, setBusy] = useState(false);
@@ -54,6 +37,10 @@ function Picker({ target, close, submit }: {
   useEffect(() => {
     void catalog(target.sort).then(setRows, () => setFailed(true));
   }, [target.sort]);
+
+  if (DevPreview && preview && native) {
+    return <DevPreview target={target} initialKey={key} bridge={native} submit={submit} close={() => setPreview(false)} />;
+  }
 
   function apply() {
     if (!selected || busy) return;
@@ -65,12 +52,14 @@ function Picker({ target, close, submit }: {
         else setFailed(true);
       } });
   }
-  return <Modal transparent visible animationType="fade" onRequestClose={busy ? noop : close}>
+  return <Modal transparent visible animationType="fade" onRequestClose={() => { if (!busy) close(); }}>
     <SurfaceScheme.Provider value="dark">
       <View style={styles.scrim}>
         <View style={styles.panel}>
           <Text type="subtitle">Estante de inicio</Text>
-          <Text type="small" themeColor="textSecondary">Elige un estante de Biblioteca. Los cambios guardados en sus libros y adornos se verán en el widget.</Text>
+          <Text type="small" themeColor="textSecondary">Elige un estante de Biblioteca. Desliza hacia arriba o abajo para ver más libros o toca la barra para saltar entre repisas.</Text>
+          {DevPreview && <Button title="Vista previa · Dev" size="small" variant="secondary"
+            disabled={busy} onPress={() => setPreview(true)} />}
           <ScrollView style={{ flexShrink: 1 }}>
             {!rows && !failed && <Text>Cargando estantes…</Text>}
             {rows?.length === 0 && <Text>Importa un libro para crear tu primer estante.</Text>}
@@ -98,23 +87,22 @@ function Picker({ target, close, submit }: {
 
 function SnapshotJob({ request, finish }: { request: Request; finish: (ok: boolean) => void }) {
   const { selection } = request;
-  const { id, compact, width, sort, key, name } = selection;
+  const { id, compact, sort, key, name } = selection;
+  const width = widgetWidth(selection.width);
   const [token] = useState(() => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2));
-  const [job, setJob] = useState<{ row: Row; pages: ReturnType<typeof widgetPages> }>();
+  const [job, setJob] = useState<{ row: Row; pages: ReturnType<typeof pagesFor> }>();
   const [page, setPage] = useState(0);
   const [ready, setReady] = useState(-1);
   const ref = useRef<Snapshot>(null);
   const [pending] = useState(() => new Set<symbol>());
 
   const publish = useCallback(async (row: Row | undefined, count: number) => {
-    const book = row && sortLibrary(row.books.filter(b => b.status === 'available'), 'opened')[0];
     const ok = await native!.publish(id, JSON.stringify({
-      ...selection, token, count, name: row?.shelf.name ?? name, book: book?.id ?? '',
-      label: book ? (book.readingProgress > 0 ? Math.round(book.readingProgress * 100) + ' %  ·  ' : 'Leer  ·  ') + book.title : 'Biblioteca',
+      ...selection, token, count, name: row?.shelf.name ?? name, ...readingLink(row),
     }));
     if (!ok && !id) Alert.alert('Añadir desde Android', 'Mantén pulsado un espacio en la pantalla de inicio, abre Widgets y arrastra Estante de HyggeWick. Tócalo para elegir el estante.');
-    finish(true);
-  }, [finish, id, name, selection, token]);
+    finish(ok || (!id && !request.preview));
+  }, [finish, id, name, request.preview, selection, token]);
 
   useEffect(() => {
     let active = true;
@@ -126,9 +114,7 @@ function SnapshotJob({ request, finish }: { request: Request; finish: (ok: boole
         else finish(false);
         return;
       }
-      const { railWidth, coverWidth } = shelfDimensions(width, compact);
-      const rail = measureShelfRail(row.layout, row.books, row.books, coverWidth, false);
-      setJob({ row, pages: widgetPages(rail, railWidth) });
+      setJob({ row, pages: pagesFor(row, width, compact) });
     }).catch(() => { if (active) finish(false); });
     return () => { active = false; };
   }, [compact, finish, id, key, publish, sort, width]);
@@ -153,13 +139,12 @@ function SnapshotJob({ request, finish }: { request: Request; finish: (ok: boole
 
   if (!job || !Capture) return null;
   return <View pointerEvents="none" importantForAccessibility="no-hide-descendants"
-    style={{ position: 'absolute', top: 0, left: 0, opacity: 0, width: width + 28 }}>
+    style={{ position: 'absolute', top: 0, left: 0, opacity: 0, width }}>
     <Capture key={page} ref={ref} onLayout={() => setReady(page)}
-      style={{ width: width + 28, padding: 14, backgroundColor: '#100D1C' }}>
+      style={{ width, backgroundColor: '#100D1C' }}>
       <View collapsable={false} style={{ width }}>
         <PendingArtwork.Provider value={pending}>
-          <LibraryShelfRow {...job.row} {...readonly} compact={compact} last
-            viewportWidth={width} snapshot={job.pages[page]} />
+          <WidgetShelf row={job.row} compact={compact} width={width} snapshot={job.pages[page]!} />
         </PendingArtwork.Provider>
       </View>
     </Capture>
