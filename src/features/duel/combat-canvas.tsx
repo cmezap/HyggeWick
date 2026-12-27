@@ -1,15 +1,24 @@
-import { Canvas, Group, Image, Path, rect, useImage, vec, type SkImage } from '@shopify/react-native-skia';
+import { Canvas, Group, Image, Oval, Path, Skia, loadData, rect, vec, type SkImage } from '@shopify/react-native-skia';
+import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet } from 'react-native';
-import { interpolate, useDerivedValue, type SharedValue } from 'react-native-reanimated';
+import Animated, { interpolate, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue, type FrameInfo, type SharedValue } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
+import { battleLayout, projectileFrame, type Attack, type Field } from './battle-layout';
+import { turnDuration } from './game';
+import { Impact } from './impact';
 import { enemies } from './art';
 import type { Effect } from './arena';
 import { Glow } from './glow';
 import { Magic } from './magic';
+import { SpellTrial } from './spell-trial';
+import type { Challenge } from './trials';
 
 type Clock = SharedValue<number>;
 export type StageProps = {
   width: number; height: number; level: number; portrait: boolean;
-  elapsed: Clock; action: Clock; effect?: Effect;
+  elapsed: Clock; effect?: Effect; onFinish?: () => void;
+  challenge?: Challenge; onReady?: () => void; onError?: () => void;
 };
 
 // The illustrations and each cell of the casting sheet share a 627px drawing space.
@@ -97,14 +106,15 @@ function Smoke({ elapsed, i }: { elapsed: Clock; i: number }) {
   return <Group transform={transform} opacity={alpha}><Glow x={0} y={0} radius={38} color="#ffc789" /></Group>;
 }
 
-type ActorProps = Pick<StageProps, 'elapsed' | 'action' | 'effect'> & {
-  id: number; x: number; y: number; size: number; sheet: SkImage | null;
+type ActorProps = Pick<StageProps, 'elapsed' | 'effect'> & {
+  action: Clock;
+  id: number; x: number; y: number; size: number; sheet?: SkImage; image: SkImage;
 };
 
-function Actor({ elapsed, action, effect, id, x, y, size, sheet }: ActorProps) {
+function Actor({ elapsed, action, effect, id, x, y, size, sheet, image }: ActorProps) {
   const hero = id === 3;
-  const image = useImage(hero ? require('../../../assets/images/duel/wick.png') : enemies[id]);
-  const block = effect?.spell === 'Escudo';
+  const unharmed = hero ? effect?.spell === 'Escudo' && effect.grade === 'perfect'
+    : effect?.spell === 'Escudo' || effect?.grade === 'miss';
   const fallen = hero ? !!effect?.fallen : !!effect && !effect.counter;
   const hitAt = hero ? .81 : .35;
   const pose = useDerivedValue(() => {
@@ -118,7 +128,7 @@ function Actor({ elapsed, action, effect, id, x, y, size, sheet }: ActorProps) {
     const ms = elapsed.value;
     const t = action.value;
     const air = Math.sin(ms / (hero ? 492 : id === 1 ? 405 : 535));
-    const recoil = block ? 0 : interpolate(t-hitAt, [0,.032,.064,.1,.14],[0,51,-16,7,0],'clamp');
+    const recoil = unharmed ? 0 : interpolate(t-hitAt, [0,.032,.064,.1,.14],[0,51,-16,7,0],'clamp');
     const cast = hero ? interpolate(t,[0,.07,.14,.3,1],[0,-25,44,0,0])
       : interpolate(t,[0,.48,.55,.63,.79,1],[0,0,-19,38,0,0]) * Number(!!effect?.counter);
     const drop = fallen ? interpolate(t-hitAt,[0,.18],[0,1],'clamp') : 0;
@@ -128,7 +138,6 @@ function Actor({ elapsed, action, effect, id, x, y, size, sheet }: ActorProps) {
       { rotate: (hero ? -1 : 1) * (.0016 * recoil + drop * .34) },
       { scaleY: 1 + breath - drop * .29 }, { scaleX: 1 + breath * .43 }];
   });
-  if (!image) return null;
   return <Group transform={[{ translateX: x-size/2 }, { translateY: y-size/2 }, { scale: size / cell }]}>
     <Group transform={movement} origin={center} opacity={fade}>
       <Group opacity={sheet ? rest : 1}><Rest id={id} image={image} elapsed={elapsed} /></Group>
@@ -143,16 +152,97 @@ function Actor({ elapsed, action, effect, id, x, y, size, sheet }: ActorProps) {
   </Group>;
 }
 
+async function decode(source: number) {
+  const image = await loadData(source, data => Skia.Image.MakeImageFromEncoded(data));
+  if (!image) throw Error('Imagen de combate inválida');
+  return image;
+}
+
+// Keep both sprites mounted above the canvas, including before the very first cast.
+function SpellProjectile({ spell, field, action, effect, onLoad, onError }: {
+  spell: Attack; field: Field; action: Clock; effect?: Effect; onLoad: () => void; onError?: () => void;
+}) {
+  const grade = effect?.spell === spell ? effect.grade : undefined;
+  const source = spell === 'Llama' ? require('../../../assets/images/duel/fireball.png')
+    : require('../../../assets/images/constellation-star-lavender.png');
+  const motion = useAnimatedStyle(() => {
+    if (!grade) return { opacity: 0 };
+    const frame = projectileFrame(action.value, field, grade, spell);
+    return {
+      opacity: frame.opacity,
+      transform: [
+        { translateX: frame.x - 64 }, { translateY: frame.y - 64 },
+        { rotate: `${frame.angle}rad` }, { scale: frame.size / 128 },
+        { scaleY: spell === 'Llama' ? 1 + Math.sin(action.value * 110) * .09 : 1 },
+      ],
+    };
+  });
+  return <Animated.Image source={source}
+    onLoad={onLoad} onError={onError} fadeDuration={0} resizeMode="contain" pointerEvents="none" accessible={false}
+    style={[{ position: 'absolute', left: 0, top: 0, width: 128, height: 128 }, motion]} />;
+}
+
 export default function CombatCanvas(props: StageProps) {
-  const { width: w, height: h, level, portrait, action, elapsed, effect } = props;
-  const sheet = useImage(portrait ? null : require('../../../assets/images/duel/casting.png'));
-  const size = Math.min(w * .41, h * .82);
-  const enemy = Math.min(w * .42, h * .7);
-  const shared = { action, elapsed, effect, sheet };
-  return <Canvas style={StyleSheet.absoluteFill}>
-    <Actor {...shared} key={level} id={level} x={w * (portrait ? .5 : .73)} y={h * (portrait ? .49 : .39)}
-      size={portrait ? Math.min(w * .66, h * .84) : enemy} />
-    {!portrait && <Actor {...shared} id={3} x={w * .235} y={h * .565} size={size} />}
-    {!portrait && effect && <Magic action={action} effect={effect} level={level} w={w} h={h} size={size} enemy={enemy} />}
-  </Canvas>;
+  const { width: w, height: h, level, portrait, elapsed, effect, challenge, onReady, onError, onFinish } = props;
+  const field = battleLayout(w, h, useSafeAreaInsets());
+  const reduced = useReducedMotion();
+  const action = useSharedValue(0);
+  // Start only after the canvas has committed this spell. Never skip the flight after a slow frame.
+  const clock = useFrameCallback(useCallback(({ timeSincePreviousFrame }: FrameInfo) => {
+    'worklet';
+    if (action.value >= 1) return;
+    const delta = Math.min(timeSincePreviousFrame ?? 0, 40);
+    action.value = Math.min(1, action.value + delta / turnDuration);
+    if (action.value === 1 && onFinish) scheduleOnRN(onFinish);
+  }, [action, onFinish]), false);
+  useEffect(() => {
+    if (!effect) {
+      action.value = 0;
+      return;
+    }
+    if (reduced) {
+      const notice = setTimeout(() => onFinish?.(), 1050);
+      return () => clearTimeout(notice);
+    }
+    clock.setActive(true);
+    return () => clock.setActive(false);
+  }, [effect, reduced, clock, action, onFinish]);
+  const [images, setImages] = useState<SkImage[]>();
+  const [flameReady, setFlameReady] = useState(false);
+  const [flashReady, setFlashReady] = useState(false);
+  const markFlameReady = useCallback(() => setFlameReady(true), []);
+  const markFlashReady = useCallback(() => setFlashReady(true), []);
+  useEffect(() => {
+    let current = true;
+    const sources = portrait ? [enemies[level]] : [enemies[level],
+      require('../../../assets/images/duel/wick.png'), require('../../../assets/images/duel/casting.png')];
+    Promise.all(sources.map(decode)).then(result => {
+      if (current) setImages(result);
+    }).catch(() => { if (current) onError?.(); });
+    return () => { current = false; };
+  }, [level, portrait, onError]);
+
+  useEffect(() => {
+    if (!images || (!portrait && (!flameReady || !flashReady)) || !onReady) return;
+    const frame = requestAnimationFrame(onReady);
+    return () => cancelAnimationFrame(frame);
+  }, [images, portrait, flameReady, flashReady, onReady]);
+  const [boss, hero, sheet] = images ?? [];
+  const shared = { action, elapsed, effect: reduced ? undefined : effect, sheet };
+  const foe = portrait ? { x: w * .5, y: h * .49, size: Math.min(w * .66, h * .84) } : field.boss;
+  return <>
+    {images && <Canvas style={StyleSheet.absoluteFill}>
+      {(portrait ? [foe] : [foe, field.hero]).map(({ x, y, size }, i) =>
+        <Oval key={i} x={x - size * .31} y={y + size * .43} width={size * .62} height={size * .09} color="#12082066" />)}
+      <Actor {...shared} image={boss} key={level} id={level} {...foe} />
+      {!portrait && <Actor {...shared} image={hero} id={3} {...field.hero} />}
+      {!portrait && effect && !reduced && <Magic action={action} effect={effect} level={level} field={field} />}
+    </Canvas>}
+    {!portrait && <SpellProjectile spell="Llama" field={field} action={action} effect={shared.effect}
+      onLoad={markFlameReady} onError={onError} />}
+    {!portrait && <SpellProjectile spell="Destello" field={field} action={action} effect={shared.effect}
+      onLoad={markFlashReady} onError={onError} />}
+    {effect && <Impact action={action} field={field} effect={effect} />}
+    {challenge && <SpellTrial challenge={challenge} width={w} height={h} />}
+  </>;
 }

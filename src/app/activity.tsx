@@ -7,7 +7,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { BookCover } from '@/components/book-cover';
@@ -15,7 +15,7 @@ import { ThemedView } from '@/components/themed-view';
 import { Button, ProgressBar, Surface } from '@/components/ui';
 import { useTheme } from '@/hooks/use-theme';
 import { getLibraryBooks } from '@/features/library/document-storage';
-import { formatReadingTime, summarizeReadingProgress, type Book } from '@/features/library/book-repository';
+import { formatReadingTime, getAllBooks, summarizeReadingProgress, type Book } from '@/features/library/book-repository';
 import { openBook as openLibraryBook } from '@/features/library/open-book';
 import { Layout, Radii, Spacing } from '@/theme';
 
@@ -37,7 +37,8 @@ export default function ActivityScreen() {
   const loadBooks = useCallback(async () => {
     setLoading(true);
     try {
-      setBooks(await getLibraryBooks());
+      // Web has no native PDF directory to reconcile before opening the adventure.
+      setBooks(await (Platform.OS === 'web' ? getAllBooks() : getLibraryBooks()));
       setData(await loadProgress());
       setError(false);
     } catch {

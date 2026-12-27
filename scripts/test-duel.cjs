@@ -37,6 +37,106 @@ const load = app();
 const { enter, balance, cast, intent, chapters, testSparks } = load('duel/game');
 const empty = { level: 0, battle: null };
 
+test('each projectile travels from the book to the boss within the play area across phone and tablet layouts', () => {
+  const { battleLayout, projectileFrame } = load('duel/battle-layout');
+  for (const [w, h, top, bottom, side] of [
+    [320, 568, 20, 0, 0], [390, 844, 47, 34, 0], [432, 932, 59, 34, 0],
+    [568, 320, 0, 0, 0], [844, 390, 0, 21, 47], [768, 1024, 24, 20, 0], [1194, 834, 24, 20, 0],
+  ]) {
+    const field = battleLayout(w, h, { top, bottom, left: side, right: side });
+    const { book, hero, boss } = field;
+    assert.ok(field.icon * 3.85 < w - 2 * side);
+    for (const actor of [hero, boss]) {
+      assert.ok(actor.x - actor.size / 2 >= side && actor.x + actor.size / 2 <= w - side);
+      assert.ok(actor.y - actor.size / 2 >= field.top && actor.y + actor.size / 2 <= field.bottom);
+    }
+    assert.ok(book.x > hero.x && book.x < boss.x && book.y < hero.y);
+    for (const spell of ['Llama', 'Destello']) {
+      const frameAt = (time, grade) => projectileFrame(time, field, grade, spell);
+      for (const grade of ['normal', 'perfect', 'miss']) {
+        assert.equal(frameAt(0, grade).opacity, 0);
+        assert.equal(frameAt(.5, grade).opacity, 0);
+        let previous = 0;
+        const end = grade === 'miss' ? .23 : .35;
+        for (let i = 0; i <= 20; i++) {
+          const t = .09 + (end - .09) * i / 20;
+          const frame = frameAt(t, grade);
+          assert.ok(frame.opacity > .5 && frame.size > 40);
+          const offset = spell === 'Llama' ? .31 * frame.size : 0;
+          const x = frame.x + offset * Math.cos(frame.angle);
+          const y = frame.y + offset * Math.sin(frame.angle);
+          assert.ok(previous < x && field.top <= y && y <= field.bottom);
+          if (!i) assert.ok(Math.hypot(x - book.x, y - book.y) < .01);
+          if (i === 20 && grade !== 'miss') assert.ok(Math.hypot(x - boss.x, y - boss.y) < .01);
+          previous = x;
+        }
+        if (grade === 'miss') assert.equal(frameAt(.35, grade).opacity, 0);
+      }
+    }
+  }
+});
+
+test('both shots stay visible for half a second before impact and Destello blooms before the counterattack', () => {
+  const { battleLayout, projectileFrame } = load('duel/battle-layout');
+  const { turnDuration } = load('duel/game');
+  const field = battleLayout(390, 844, { top: 47, bottom: 34, left: 0, right: 0 });
+  for (const spell of ['Llama', 'Destello']) {
+    for (const fps of [30, 60]) {
+      let visible = 0;
+      for (let frame = 0; frame * 1000 / fps < turnDuration * .35; frame++) {
+        const action = frame * 1000 / fps / turnDuration;
+        if (projectileFrame(action, field, 'normal', spell).opacity > .5) visible++;
+      }
+      assert.ok(visible >= fps / 2);
+    }
+  }
+  const hit = projectileFrame(.35, field, 'normal', 'Destello');
+  const glow = projectileFrame(.4, field, 'normal', 'Destello');
+  assert.ok(glow.size > hit.size && glow.opacity > 0 && glow.opacity < hit.opacity);
+  assert.ok(Math.hypot(glow.x - field.boss.x, glow.y - field.boss.y) < .01);
+  assert.equal(projectileFrame(.59, field, 'normal', 'Destello').opacity, 0);
+});
+
+test('runes accept either direction and different sample rates, reject shortcuts and scribbles', () => {
+  const { runes, runeGrade } = load('duel/trials');
+  for (const rune of runes) {
+    const stroke = [rune[0]];
+    for (let i = 1; i < rune.length; i++) {
+      const a = rune[i - 1], b = rune[i];
+      for (let j = 1; j <= 10 * i; j++) {
+        const t = j / (10 * i);
+        stroke.push({ x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
+      }
+    }
+    assert.equal(runeGrade(rune, stroke), 'perfect');
+    assert.equal(runeGrade(rune, stroke.reverse()), 'perfect');
+    assert.equal(runeGrade(rune, rune.map(p => ({ ...p, x: p.x + 9 }))), 'normal');
+    assert.equal(runeGrade(rune, rune.map(p => ({ ...p, y: p.y + 20 }))), 'miss');
+    for (const bad of [[], [rune[0]], [rune[0], rune[0]], [rune[0], rune.at(-1)], rune.slice(1), [...rune, ...rune]]) {
+      assert.equal(runeGrade(rune, bad), 'miss');
+    }
+  }
+});
+
+test('shield timing, damage, charge consumption and a finishing blow', () => {
+  const { shieldGrade } = load('duel/trials');
+  const start = enter(empty, 5);
+  assert.deepEqual([0, .25, .4, .5, .6, .75, 1].map(shieldGrade),
+    ['miss', 'normal', 'perfect', 'perfect', 'perfect', 'normal', 'miss']);
+  for (const [grade, hp, damage] of [['perfect', 36, 18], ['normal', 33, 12], ['miss', 30, 0]]) {
+    const shield = cast(start, 'Escudo', grade);
+    assert.deepEqual(shield.battle, { hp, enemy: 48, turn: 1, charged: grade === 'perfect' });
+    const attack = cast(start, 'Llama', grade);
+    assert.deepEqual(attack.battle, { hp: 30, enemy: 48 - damage, turn: 1, charged: false });
+    const charged = cast(start, 'Escudo', 'perfect');
+    const flash = cast(charged, 'Destello', grade);
+    assert.deepEqual(flash.battle, { hp: 12, enemy: 48 - damage * 2, turn: 2, charged: false });
+    assert.equal(balance(5, enter(flash, 5)), 0);
+  }
+  const charged = cast(cast(start, 'Llama', 'normal'), 'Escudo', 'perfect');
+  assert.deepEqual(cast(charged, 'Destello', 'perfect'), { level: 1, battle: null });
+});
+
 test('entry, free retry, charge, victory and three rewards', () => {
   assert.equal(enter(empty, 4), empty);
   let quest = enter(empty, 5);
@@ -94,6 +194,22 @@ test('session migration, daily bonus, annotation counts, stale writes and reload
   assert.deepEqual(restored.quest, paused);
   assert.equal(restored.earned, 6);
   assert.equal(restored.phrases, 0);
+});
+
+test('reset clears active and completed games without changing reading credit or allowing stale saves', async () => {
+  const repo = load('duel/repository');
+  for (const quest of [enter({ level: 1, battle: null }, testSparks), { level: chapters.length, battle: null }]) {
+    await repo.saveQuest(quest, (await repo.loadQuest()).revision);
+    const before = await repo.loadProgress();
+    await repo.resetQuest(before.revision);
+    await assert.rejects(repo.saveQuest(quest, before.revision));
+    const after = await repo.loadProgress();
+    assert.deepEqual(after.quest, empty);
+    assert.equal(after.unlockedTrophies, 0);
+    assert.equal(balance(testSparks + after.earned, after.quest), testSparks + before.earned);
+    assert.deepEqual(after.days, before.days);
+    assert.deepEqual(after.activity, before.activity);
+  }
 });
 
 test('retired encounters end the story and preserve earned decorations', async () => {

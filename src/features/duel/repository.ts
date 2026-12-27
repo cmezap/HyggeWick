@@ -23,6 +23,10 @@ export async function saveQuest(quest: Quest, revision: number) {
   if (!result.changes) throw Error('La partida cambió');
 }
 
+export function resetQuest(revision: number) {
+  return saveQuest({ level: 0, battle: null }, revision);
+}
+
 export async function loadProgress() {
   const db = await libraryDatabase();
   const activity = await getReadingActivitySummary();

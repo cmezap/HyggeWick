@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion,
-  useFrameCallback, useSharedValue, withTiming, type FrameInfo, type SharedValue } from 'react-native-reanimated';
-import type { Spell } from './game';
+import Animated, { useAnimatedStyle, useReducedMotion,
+  useFrameCallback, useSharedValue, type FrameInfo, type SharedValue } from 'react-native-reanimated';
+import { LinearGradient } from 'expo-linear-gradient';
+import type { Grade, Spell } from './game';
+import type { Challenge } from './trials';
 import Stage from './stage';
 
 const scenes = [
@@ -33,11 +35,11 @@ function Particle({ level, id, elapsed, height }: {
   }, motion]} />;
 }
 
-export type Effect = { spell: Spell; counter: boolean; fallen: boolean };
-export const turnDuration = 1650;
+export type Effect = { spell: Spell; grade: Grade; damage: number; received: number; counter: boolean; fallen: boolean };
 
-export function Arena({ level, active, effect, portrait = false }: {
+export function Arena({ level, active, effect, portrait = false, challenge, onReady, onError, onFinish }: {
   level: number; active: boolean; effect?: Effect; portrait?: boolean;
+  challenge?: Challenge; onReady?: () => void; onError?: () => void; onFinish?: () => void;
 }) {
   const { source, color, speed } = scenes[level]!;
   const [height, setHeight] = useState(0);
@@ -45,12 +47,22 @@ export function Arena({ level, active, effect, portrait = false }: {
   const [width, setWidth] = useState(0);
   const drift = useSharedValue(0);
   const float = useSharedValue(0);
-  const action = useSharedValue(1);
+  const assets = useRef(new Set<string>());
+  const loaded = useCallback((name: string) => {
+    if (!onReady || assets.current.has(name)) return;
+    assets.current.add(name);
+    const required = ['hall', 'mist', 'canvas'];
+    if (!portrait) required.push('candles');
+    if (level === 0) required.push('stars');
+    if (required.every(asset => assets.current.has(asset))) onReady();
+  }, [level, onReady, portrait]);
+  const canvasReady = useCallback(() => loaded('canvas'), [loaded]);
   // Keep the phase across pauses instead of starting a shorter loop from the last position.
   const elapsed = useSharedValue(0);
   const clock = useFrameCallback(useCallback(({ timeSincePreviousFrame }: FrameInfo) => {
     'worklet';
-    const ms = elapsed.value + Math.min(timeSincePreviousFrame ?? 0, 64);
+    const delta = Math.min(timeSincePreviousFrame ?? 0, 64);
+    const ms = elapsed.value + delta;
     elapsed.value = ms;
     drift.value = (1 - Math.cos(Math.PI * ms / speed)) / 2;
     float.value = (1 - Math.cos(Math.PI * ms / (1300 + level * 115))) / 2;
@@ -59,16 +71,6 @@ export function Arena({ level, active, effect, portrait = false }: {
   useEffect(() => {
     clock.setActive(active && !reduced);
   }, [clock, active, reduced]);
-
-  useEffect(() => {
-    if (!effect || reduced) {
-      action.value = 1;
-      return;
-    }
-    action.value = 0;
-    action.value = withTiming(1, { duration: turnDuration, easing: Easing.linear });
-    return () => cancelAnimation(action);
-  }, [action, effect, reduced]);
 
   const hall = useAnimatedStyle(() => ({ transform: [{ translateX: drift.value * 10 }] }));
   const mist = useAnimatedStyle(() => ({ transform: [{ translateX: drift.value * 44 }] }));
@@ -83,22 +85,25 @@ export function Arena({ level, active, effect, portrait = false }: {
   return <View style={styles.stage} onLayout={event => {
     setWidth(event.nativeEvent.layout.width);
     setHeight(event.nativeEvent.layout.height);
-  }} pointerEvents="none">
-    <Animated.Image source={source} style={[styles.hall, hall]} />
+  }} pointerEvents={challenge ? 'auto' : 'none'}>
+    <Animated.Image source={source} resizeMode="cover" style={[styles.hall, hall]} onLoad={() => loaded('hall')} onError={onError} />
     <View style={[StyleSheet.absoluteFill, { backgroundColor: '#10071F44' }]} />
     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: color }, light]} />
-    <Animated.Image source={require('../../../assets/images/library-clouds.png')} resizeMode="stretch" style={[styles.mist, mist]} />
+    <Animated.Image source={require('../../../assets/images/library-clouds.png')} onLoad={() => loaded('mist')}
+      onError={onError} resizeMode="stretch" style={[styles.mist, mist]} />
     {level === 0 ? <Animated.View style={[StyleSheet.absoluteFill, motes]}>
       {Array.from({ length: 18 }, (_, i) => <Animated.Image key={i}
         source={require('../../../assets/images/constellation-star-gold.png')}
+        onLoad={i === 0 ? () => loaded('stars') : undefined} onError={onError}
         style={{ position: 'absolute', left: `${i * 37 % 97}%`, top: `${(i * 53 + 13) % 95}%`, width: i % 3 ? 7 : 15, height: 15 }} />)}
-    </Animated.View> : active && Array.from({ length: 16 }, (_, id) =>
+    </Animated.View> : !reduced && Array.from({ length: 16 }, (_, id) =>
       <Particle key={id} level={level} id={id} elapsed={elapsed} height={height} />)}
-    <View style={[styles.shadow, portrait ? { left: '38%', bottom: '1%' } : { left: '61%', bottom: '18%' }]} />
-    {!portrait && <View style={[styles.shadow, { left: '11%', bottom: '-4%' }]} />}
-    {width > 0 && height > 0 && <Stage {...{ width, height, level, portrait, elapsed, action }}
-      effect={reduced ? undefined : effect} />}
-    {!portrait && <Animated.Image source={require('../../../assets/images/duel/candles.png')} resizeMode="contain" style={[styles.candles, candles]} />}
+    {!portrait && <Animated.Image source={require('../../../assets/images/duel/candles.png')} resizeMode="contain"
+      pointerEvents="none" onLoad={() => loaded('candles')} onError={onError} style={[styles.candles, candles]} />}
+    {!portrait && <LinearGradient pointerEvents="none" style={StyleSheet.absoluteFill}
+      colors={['#08040AEE', '#08040A00', '#08040A00', '#08040AE8']} locations={[0, .25, .69, 1]} />}
+    {width > 0 && height > 0 && <Stage {...{ width, height, level, portrait, elapsed, effect, challenge, onError, onFinish }}
+      onReady={canvasReady} />}
   </View>;
 }
 
@@ -106,6 +111,5 @@ const styles = StyleSheet.create({
   stage: { flex: 1, overflow: 'hidden', backgroundColor: '#100a21' },
   hall: { position: 'absolute', top: 0, left: -12, width: '106%', height: '100%' },
   mist: { position: 'absolute', bottom: '12%', height: '52%', width: '125%', left: -50, opacity: .64 },
-  candles: { position: 'absolute', width: '24%', height: '49%', right: '-6%', bottom: '-12%' },
-  shadow: { position: 'absolute', width: '24%', height: '19%', backgroundColor: '#100a2177', borderRadius: 999, transform: [{ scaleY: .25 }] },
+  candles: { position: 'absolute', width: '24%', height: '49%', right: '-5%', bottom: '-10%' },
 });

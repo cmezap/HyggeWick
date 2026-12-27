@@ -1,6 +1,7 @@
 import { Circle, Group, Path, RadialGradient, vec } from '@shopify/react-native-skia';
 import { interpolate, useDerivedValue, type SharedValue } from 'react-native-reanimated';
 import type { Effect } from './arena';
+import type { Field } from './battle-layout';
 import { Glow } from './glow';
 
 type Clock = SharedValue<number>;
@@ -13,8 +14,8 @@ const rune = 'M0 -1 L.866 .5 L-.866 .5 Z M0 1 L-.866 -.5 L.866 -.5 Z';
 function Missile({ action, from, to, kind, color, radius, i }: Flight & { i: number }) {
   const page = kind === 1;
   const scales = kind === 0;
-  const start = kind >= 3 ? .12 : .59;
-  const end = kind >= 3 ? .35 : .81;
+  const start = .59;
+  const end = .81;
   const delay = i * (page ? .014 : scales ? .005 : .009);
   const travel = useDerivedValue(() => (action.value - start - delay) / (end - start));
   const opacity = useDerivedValue(() => interpolate(travel.value,[0,.1,.89,1.03],[0,1,1,0],'clamp'));
@@ -62,19 +63,23 @@ function Volley(props: Flight) {
   </>;
 }
 
-export function Magic({ effect, level, w, h, size, enemy, action }: {
-  effect: Effect; level: number; w: number; h: number; size: number; enemy: number; action: Clock;
+export function Magic({ effect, level, field, action }: {
+  effect: Effect; level: number; field: Field; action: Clock;
 }) {
+  const missed = effect.grade === 'miss';
+  const perfect = effect.grade === 'perfect';
   const shield = effect.spell === 'Escudo';
-  const strong = effect.spell === 'Destello';
+  const flash = effect.spell === 'Destello';
   const ward = useDerivedValue(() => interpolate(action.value, [0,.14,.76,.82,1],[0,.86,.72,1,0]));
   const turn = useDerivedValue(() => [{ rotate: action.value * 1.65 }]);
-  const hero = vec(w * .235,h * .565);
-  const boss = vec(w * .73,h * .39);
-  const radius = Math.min(size,enemy) * .096;
+  const { hero, boss, book } = field;
+  const size = hero.size;
+  const enemy = boss.size;
+  const radius = Math.min(size, enemy) * .096;
   const source = vec(boss.x - enemy * [.06,.39,.39][level]!,boss.y - enemy * [0,.12,.12][level]!);
+  const power = radius * (flash ? 1.38 : 1) * (perfect ? 1.2 : 1);
   return <>
-    {shield ? <Group opacity={ward} transform={[{ translateX: hero.x },{ translateY: hero.y },{ scale: size * .48 }]}>
+    {shield && !missed && <Group opacity={ward} transform={[{ translateX: hero.x },{ translateY: hero.y },{ scale: size * .48 }]}>
       <Circle cx={0} cy={0} r={1}>
         <RadialGradient c={vec(0,0)} r={1} colors={['#369cec08','#63e8fc33','#bfffffbf']} />
       </Circle>
@@ -82,9 +87,10 @@ export function Magic({ effect, level, w, h, size, enemy, action }: {
         <Circle cx={0} cy={0} r={.94} />
         <Path path={rune} />
       </Group>
-    </Group> : <Volley action={action} from={vec(hero.x + size * .37,hero.y - size * .22)} to={boss}
-      radius={radius * (strong ? 1.48 : .88)} color={strong ? '#db85ff' : '#854fff'} kind={3} />}
-    {effect.counter && <Volley action={action} from={source} to={vec(hero.x + size * (shield ? .45 : .07),hero.y - size * .08)}
+    </Group>}
+    {!shield && !missed && <Burst action={action} from={book} to={boss} radius={power}
+      color={flash ? '#DB85FF' : '#FF912C'} kind={3} />}
+    {effect.counter && <Volley action={action} from={source} to={vec(hero.x + size * (shield && perfect ? .45 : .07),hero.y - size * .08)}
       radius={radius} color={['#ffad48','#57f6d9','#ff681a'][level]!} kind={level} />}
   </>;
 }

@@ -109,9 +109,11 @@ function Spark({ time, unit, index }: Motion & { index: number }) {
     top: unit * .45, width: size, height: size }, motion]} />;
 }
 
-type LaunchProps = { fontsReady: boolean; homeReady: boolean; onFinish: () => void };
+type LaunchProps = {
+  fontsReady: boolean; homeReady: boolean; onFinish: () => void; onTimeout?: () => void; dismissible?: boolean;
+};
 
-export function LaunchScene({ fontsReady, homeReady, onFinish }: LaunchProps) {
+export function LaunchScene({ fontsReady, homeReady, onFinish, onTimeout, dismissible = false }: LaunchProps) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
@@ -143,9 +145,9 @@ export function LaunchScene({ fontsReady, homeReady, onFinish }: LaunchProps) {
 
   useEffect(() => {
     // Never trap the user behind the artwork if a native image or a repository stalls.
-    const fallback = setTimeout(onFinish, 8000);
+    const fallback = setTimeout(onTimeout ?? onFinish, 8000);
     return () => clearTimeout(fallback);
-  }, [onFinish]);
+  }, [onFinish, onTimeout]);
 
   useEffect(() => {
     if (!ready) return;
@@ -173,7 +175,7 @@ export function LaunchScene({ fontsReady, homeReady, onFinish }: LaunchProps) {
     return { transform: [{ translateX: (value - 1) * barWidth }] };
   });
   return <Animated.View style={[s.screen, fade, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
-    accessibilityViewIsModal accessible accessibilityRole="progressbar" accessibilityLabel="Abriendo HyggeWick">
+    accessibilityViewIsModal={!dismissible} accessible accessibilityRole="progressbar" accessibilityLabel="Abriendo HyggeWick">
     <Image source={backdrop} style={[StyleSheet.absoluteFill, { opacity: .54 }]} contentFit="cover" />
     <LinearGradient colors={['#01010BD9', '#10072A55', '#01010BF5']} style={StyleSheet.absoluteFill} />
     <View style={{ width: unit, height: unit * .6 }}>
