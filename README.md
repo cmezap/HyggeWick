@@ -16,6 +16,8 @@ La aplicación ya cuenta con los flujos principales de biblioteca, lectura y seg
 - Selección continua por línea con tiradores en Android y resaltados persistentes con cuatro colores. Los márgenes se aplican al contenedor del visor para mantener alineados los toques y los resaltados.
 - Fragmentos guardados desde la selección del PDF, notas y marcadores asociados al libro. Las frases de versiones anteriores se muestran en la colección de fragmentos.
 - Actividad de lectura, estadísticas, perfil editable, avatar, racha y calendario semanal.
+- Duelos de Guardianes de la biblioteca en pantalla completa, con runas de ataque, escudo de precisión y trofeos para los estantes.
+- Widget de estantes para la pantalla de inicio de Android, con acceso a la lectura y vista previa en desarrollo.
 - Persistencia offline-first mediante SQLite y almacenamiento privado local.
 - Navegación adaptable con una medición compartida, barra lateral ilustrada con runas en pantallas anchas y un fundido breve al girar, tema claro/oscuro y componentes de interfaz reutilizables.
 
@@ -55,6 +57,7 @@ La interfaz web puede iniciarse con `npm run web`, pero no incluye el lector PDF
 
 ## Documentación
 
+- [Versión de prueba de Android del 27 de diciembre de 2026](docs/PRUEBA_ANDROID_2026-12-27.md) con las reglas del duelo, los cambios de biblioteca y las comprobaciones de la versión.
 - [Cambios de interfaz, ficha y rotación](docs/INTERFAZ_Y_ROTACION.md)
 - [`docs/BUILD_5.0_PROGRESS.md`](docs/BUILD_5.0_PROGRESS.md): arquitectura de selección PDF, highlights, perfil, QA y pendientes de dispositivo.
 - [`docs/BUILD_4.0_PROGRESS.md`](docs/BUILD_4.0_PROGRESS.md): cambios anteriores de navegación y persistencia del lector; su bloqueo de selección quedó resuelto en Build 5.0.
@@ -76,3 +79,5 @@ El remoto `origin` debe usar SSH (`git@github.com:cmezap/HyggeWick.git`). Las su
 - `eas build --platform android --profile hyggewick_test`: APK instalable `hyggewick_test` con el bundle JavaScript incluido; sirve para probar sin iniciar Metro.
 
 Cada perfil usa un nombre y un `applicationId` Android propios, así ambas variantes se pueden instalar a la vez. La variante se define en `app.config.js` mediante `APP_VARIANT` desde `eas.json`.
+
+Solo `hyggewick_test` tiene EAS Update habilitado. El comando `npm run update:test -- "Descripción del cambio"` publica una actualización de Android en el canal `test` con el entorno `preview`. Si cambia la huella del código nativo, hace falta instalar un APK compatible. Subir cambios a Git y publicar una actualización en Expo son operaciones independientes.
