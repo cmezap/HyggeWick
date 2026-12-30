@@ -100,7 +100,7 @@ export function GoldAction({ label, onPress, disabled }: { label: string; onPres
 const s = StyleSheet.create({
   shadow: { textShadowColor: '#100717', textShadowRadius: 4, textShadowOffset: { width: 0, height: 2 } },
   top: { marginHorizontal: 16, paddingTop: 6, gap: 9 },
-  row: { flexDirection: 'row', paddingRight: 46, alignItems: 'center', justifyContent: 'center', gap: 9 },
+  row: { flexDirection: 'row', paddingHorizontal: 46, alignItems: 'center', justifyContent: 'center', gap: 9 },
   star: { color: gold, fontSize: 20, marginTop: 16 },
   life: { flex: 1, minWidth: 0, maxWidth: 410, gap: 3 },
   name: { color: cream, fontSize: 16, lineHeight: 22 },

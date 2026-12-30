@@ -1,11 +1,13 @@
 import { Canvas, Group, Image, Oval, Path, Skia, loadData, rect, vec, type SkImage } from '@shopify/react-native-skia';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import Animated, { interpolate, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue, type FrameInfo, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import { battleLayout, projectileFrame, type Attack, type Field } from './battle-layout';
 import { turnDuration } from './game';
+import { DuelSounds } from './duel-audio';
+import { guardians, turnSounds } from './sound-events';
 import { Impact } from './impact';
 import { enemies } from './art';
 import type { Effect } from './arena';
@@ -187,26 +189,39 @@ export default function CombatCanvas(props: StageProps) {
   const field = battleLayout(w, h, useSafeAreaInsets());
   const reduced = useReducedMotion();
   const action = useSharedValue(0);
+  const { play } = useContext(DuelSounds);
+  const sounds = useMemo(() => effect ? turnSounds(level, effect) : [], [effect, level]);
   // Start only after the canvas has committed this spell. Never skip the flight after a slow frame.
   const clock = useFrameCallback(useCallback(({ timeSincePreviousFrame }: FrameInfo) => {
     'worklet';
     if (action.value >= 1) return;
     const delta = Math.min(timeSincePreviousFrame ?? 0, 40);
-    action.value = Math.min(1, action.value + delta / turnDuration);
+    const before = action.value;
+    action.value = Math.min(1, before + delta / turnDuration);
+    for (const { at, cue } of sounds) {
+      if (before < at && at <= action.value) scheduleOnRN(play, cue);
+    }
     if (action.value === 1 && onFinish) scheduleOnRN(onFinish);
-  }, [action, onFinish]), false);
+  }, [action, onFinish, sounds, play]), false);
   useEffect(() => {
     if (!effect) {
       action.value = 0;
       return;
     }
     if (reduced) {
+      // Use the shorter, static result screen without layering all the flight sounds.
+      play(effect.grade === 'miss' ? 'miss' : effect.spell === 'Escudo' ? 'shield'
+        : effect.grade === 'perfect' ? 'perfect' : 'good');
+      const impact = setTimeout(() => {
+        if (!effect.counter) play(`${guardians[level]}-fall`);
+        else play(effect.received ? 'hurt' : 'block');
+      }, 500);
       const notice = setTimeout(() => onFinish?.(), 1050);
-      return () => clearTimeout(notice);
+      return () => { clearTimeout(impact); clearTimeout(notice); };
     }
     clock.setActive(true);
     return () => clock.setActive(false);
-  }, [effect, reduced, clock, action, onFinish]);
+  }, [effect, reduced, clock, action, onFinish, level, play]);
   const [images, setImages] = useState<SkImage[]>();
   const [flameReady, setFlameReady] = useState(false);
   const [flashReady, setFlashReady] = useState(false);

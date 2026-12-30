@@ -26,6 +26,14 @@
       "./scripts/with-launcher-inset.cjs",
       "expo-router",
       [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#01010B"

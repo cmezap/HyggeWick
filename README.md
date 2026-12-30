@@ -8,15 +8,15 @@ La aplicación ya cuenta con los flujos principales de biblioteca, lectura y seg
 
 ### Funciones implementadas
 
-- Inicio adaptable con lectura activa, estante de libros recientes, actividad de los últimos siete días, racha máxima, recuerdo de lectura y sugerencia de un libro pendiente.
-- Importación de PDF, búsqueda, filtros (favoritos y categorías personalizadas), orden, cambio manual de estado de lectura y eliminación con opción breve para deshacer.
+- Inicio adaptable con lectura activa (portada ampliada un 20 % en tablet junto al banner), estante de libros recientes, actividad de los últimos siete días, racha máxima, tarjetas de **Metas de lectura** (diaria y anual), recuerdo de lectura y sugerencia de un libro pendiente.
+- Importación de PDF, búsqueda, filtros (favoritos y categorías personalizadas), orden, cambio manual de estado de lectura y eliminación con opción breve para deshacer; el banner y los iconos superiores de Biblioteca se precargan y permanecen estables entre cambios de vista y filtros.
 - Vista de **Estantes** en biblioteca agrupada por categoría o estado de lectura, con librero ilustrado, subsecciones (`Apilados`, `De lomo`, `Portada`), agrupación de tomos de sagas, reordenamiento por arrastre, adornos con iluminación dinámica sobre los libros y decoración en los postes.
 - Ficha del libro con búsqueda de metadatos en Open Library por ISBN, título o autor, asignación de categoría y estado de lectura manual, recomendaciones por idioma, constelación de páginas y tiempo diario, fragmentos guardados y reseña personal con estrellas.
 - Lector PDF nativo Android con progreso y restauración de página, controles de navegación, marcadores y copia de texto.
 - Selección continua por línea con tiradores en Android y resaltados persistentes con cuatro colores. Los márgenes se aplican al contenedor del visor para mantener alineados los toques y los resaltados.
 - Fragmentos guardados desde la selección del PDF, notas y marcadores asociados al libro. Las frases de versiones anteriores se muestran en la colección de fragmentos.
-- Actividad de lectura, estadísticas, perfil editable, avatar, racha y calendario semanal.
-- Duelos de Guardianes de la biblioteca en pantalla completa, con runas de ataque, escudo de precisión y trofeos para los estantes.
+- Actividad de lectura, metas de lectura diaria y anual editables, estadísticas, perfil editable, avatar, racha y calendario semanal.
+- Duelos de Guardianes de la biblioteca en pantalla completa, con runas de ataque, escudo de precisión, música y efectos de sonido con silencio configurable (`expo-audio`), y trofeos para los estantes.
 - Widget de estantes para la pantalla de inicio de Android, con acceso a la lectura y vista previa en desarrollo.
 - Persistencia offline-first mediante SQLite y almacenamiento privado local.
 - Navegación adaptable con una medición compartida, barra lateral ilustrada con runas en pantallas anchas y un fundido breve al girar, tema claro/oscuro y componentes de interfaz reutilizables.
@@ -33,6 +33,7 @@ La aplicación ya cuenta con los flujos principales de biblioteca, lectura y seg
 
 - Expo SDK 58, Expo Router y React Native 0.88
 - React 19 y TypeScript 6 estricto
+- `expo-audio` para música y efectos en duelos
 - SQLite (`expo-sqlite`) para catálogo y datos de lectura
 - `@kishannareshpal/expo-pdf` con extensión local del bridge y código Kotlin/PDFium para Android
 - npm

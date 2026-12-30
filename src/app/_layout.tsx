@@ -1,13 +1,16 @@
 import { DarkTheme, DefaultTheme, ThemeProvider, usePathname } from 'expo-router';
 import { useFonts } from 'expo-font';
+import regularSymbolsFont from 'expo-symbols/androidWeights/regular';
 import * as SplashScreen from 'expo-splash-screen';
-import { useCallback, useState } from 'react';
-import { StyleSheet, View, useColorScheme } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { Platform, StyleSheet, View, useColorScheme } from 'react-native';
 
 import { ShelfWidgetProvider } from '@/components/shelf-widget';
 import AppTabs from '@/components/app-tabs';
 import { AppViewportProvider } from '@/components/app-viewport';
 import { LaunchReady, LaunchScene } from '@/components/launch-scene';
+import { getLibraryViewPreferences } from '@/features/library/book-repository';
+import { preloadLibraryArtwork } from '@/features/library/library-artwork';
 import { Colors } from '@/theme';
 import { EditorialFontsReady } from '@/theme/typography';
 
@@ -20,7 +23,12 @@ export default function TabLayout() {
     Literata: require('../../assets/fonts/literata/Literata_600SemiBold.ttf'),
     DMSans: require('../../assets/fonts/dm-sans/DMSans_400Regular.ttf'),
     DMSansSemibold: require('../../assets/fonts/dm-sans/DMSans_600SemiBold.ttf'),
+    ...(Platform.OS !== 'ios' ? { [regularSymbolsFont.name]: { uri: regularSymbolsFont.font } } : {}),
   });
+  useEffect(() => {
+    void preloadLibraryArtwork();
+    void getLibraryViewPreferences().catch(() => {});
+  }, []);
   const [launching, setLaunching] = useState(true);
   const [homeReady, setHomeReady] = useState(false);
   const markHomeReady = useCallback(() => setHomeReady(true), []);

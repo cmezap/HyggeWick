@@ -3,7 +3,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, BackHandler, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
 import { ThemedText } from '@/components/themed-text';
@@ -187,7 +187,7 @@ function MetadataEditor({ id }: { id: string }) {
           <Button title="Volver" variant="ghost" onPress={leave} />
           <View style={styles.headingCopy}><ThemedText type="title">Editar libro</ThemedText><ThemedText themeColor="textSecondary">Actualiza la información de tu biblioteca.</ThemedText></View>
         </View>
-        {loading ? <View style={styles.loading}><ActivityIndicator color={theme.accent} /></View> : book?.id === id ? <>
+        {loading ? null : book?.id === id ? <>
           <BookMetadataLookup key={id} isbn={form.isbn} initialTitle={initial.title.replace(/\.pdf$/i, '')}
             initialAuthor={initial.author} disabled={saving || picking} onApply={applyMetadata} />
           <Surface variant="subtle" style={styles.formCard}>
@@ -270,5 +270,5 @@ const styles = StyleSheet.create({
   checkboxCopy: { flex: 1, gap: 1 },
   fields: { flex: 1, minWidth: 0, gap: Spacing.three }, field: { flex: 1, minWidth: 0, gap: Spacing.one }, twoFields: { flexDirection: 'row', gap: Spacing.three },
   input: { minHeight: 48, borderWidth: Borders.subtle, borderRadius: Radii.medium, paddingHorizontal: Spacing.three, ...Typography.body }, multiline: { minHeight: 120, paddingTop: Spacing.two },
-  actions: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: Spacing.two }, loading: { minHeight: 200, justifyContent: 'center', alignItems: 'center' },
+  actions: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: Spacing.two },
 });

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View, type PressableProps } from 'react-native';
+import { Pressable, StyleSheet, View, type PressableProps } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Layout, Radii, Spacing } from '@/theme';
@@ -73,16 +73,10 @@ export function Button({
         state.pressed && !unavailable && styles.pressed,
         typeof style === 'function' ? style(state) : style,
       ]}>
-      {loading ? (
-        <ActivityIndicator size="small" color={foregroundColor} />
-      ) : (
-        <>
-          {icon ? <View style={styles.icon}>{icon}</View> : null}
-          <ThemedText type="smallBold" style={{ color: foregroundColor }}>
-            {variant === 'goldPill' ? '✦  ' : ''}{title}
-          </ThemedText>
-        </>
-      )}
+      {icon ? <View style={styles.icon}>{icon}</View> : null}
+      <ThemedText type="smallBold" style={{ color: foregroundColor }}>
+        {variant === 'goldPill' ? '✦  ' : ''}{title}{loading && !title.endsWith('…') ? '…' : ''}
+      </ThemedText>
     </Pressable>
   );
 }

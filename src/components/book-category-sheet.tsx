@@ -1,8 +1,10 @@
 import { BottomSheet, RNHostView } from '@expo/ui';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { FlatList, Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
+import { Skeleton, SkeletonGroup, SkeletonLine } from '@/components/ui/skeleton';
+import { StableSymbol } from '@/components/stable-symbol';
 import { ThemedText } from '@/components/themed-text';
 import { Button, IconButton } from '@/components/ui';
 import {
@@ -19,11 +21,11 @@ type Props = {
   onClose: () => void;
 };
 
+const FOLDER_FILLED_ICON = { ios: 'folder.fill', android: 'folder', web: 'folder' } as const;
+const FOLDER_OPEN_ICON = { ios: 'folder', android: 'folder_open', web: 'folder_open' } as const;
+
 export function BookCategoryIcon({ assigned, color, size = 21 }: { assigned: boolean; color: string; size?: number }) {
-  const name = assigned
-    ? { ios: 'folder.fill', android: 'folder', web: 'folder' } as const
-    : { ios: 'folder', android: 'folder_open', web: 'folder_open' } as const;
-  return <SymbolView name={name} size={size} tintColor={color} accessible={false} />;
+  return <StableSymbol name={assigned ? FOLDER_FILLED_ICON : FOLDER_OPEN_ICON} size={size} tintColor={color} accessible={false} />;
 }
 
 export function BookCategorySheet({ book, selectedCategoryId, onChoose, onClose }: Props) {
@@ -134,7 +136,15 @@ export function BookCategorySheet({ book, selectedCategoryId, onChoose, onClose 
             />
           </View>
 
-          {loadState === 'loading' ? <ActivityIndicator color={theme.accent} /> : null}
+          {loadState === 'loading' ? <SkeletonGroup label="Cargando categorías" style={styles.list}>
+            <View style={styles.createRow}>
+              <Skeleton style={[styles.input, { borderWidth: 0 }]} />
+              <Skeleton style={{ width: 96, height: Layout.minimumTouchTarget }} />
+            </View>
+            {[0, 1, 2].map(index => <View key={index} style={styles.option}>
+              <SkeletonLine height={Typography.body.lineHeight} width="66%" />
+            </View>)}
+          </SkeletonGroup> : null}
           {loadState === 'error' ? (
             <View style={styles.form}>
               <ThemedText themeColor="error" selectable>No se pudieron cargar las categorías.</ThemedText>

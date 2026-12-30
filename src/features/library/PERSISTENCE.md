@@ -10,7 +10,13 @@ Las frases favoritas de versiones anteriores se conservan en `favorite_quotes`, 
 
 El catálogo añade `books.rating` y `books.review` al abrir una base anterior. La calificación admite valores de 1 a 5 o `NULL`. La reseña parte de un texto vacío. Ambas se guardan juntas en una sola actualización del libro.
 
-`book_reading_sessions` registra el tiempo activo de cada visita al lector en primer plano y lo atribuye a la fecha local de inicio. Cada guardado actualiza la duración acumulada de la sesión. SQLite añade solo la diferencia al total del libro, incluso si llega un guardado repetido. Los totales anteriores se conservan y la constelación suma las sesiones de cada día desde que se empiezan a registrar.
+`book_reading_sessions` registra el tiempo activo en primer plano. Las sesiones que cruzan medianoche se dividen por fecha local. Cada guardado actualiza la duración acumulada de cada tramo. SQLite añade solo la diferencia al total del libro, incluso si llega un guardado repetido.
+
+### Metas de lectura
+
+`reading_goals` conserva la unidad diaria elegida en Progreso, los objetivos de minutos y páginas y la cantidad de libros del año. El tiempo diario se suma en `duel_days`. La meta de páginas usa la fecha de visita más reciente de cada página (`last_visit_date`), de modo que una relectura cuenta una vez en cada jornada. La fecha original (`activity_date`) sigue alimentando la constelación de páginas nuevas. La racha mantiene su criterio de actividad independiente de las metas.
+
+`reading_finishes` registra el cambio de estado a terminado, automático o manual, una vez por libro y año local. Corregir el estado manualmente a pendiente o en lectura retira el registro del año en curso. Eliminar un libro elimina sus registros. Para libros terminados antes de esta versión, la migración usa la fecha de visita a la última página cuando existe y omite los libros sin esa evidencia.
 
 La migración de Open Library añade `books.isbn`, `books.open_library_author` y `books.open_library_work` como campos opcionales. Se guardan junto a los metadatos al confirmar el formulario. Si el usuario elige una portada remota, se descarga al almacenamiento privado de portadas y la ficha usa esa ruta local.
 

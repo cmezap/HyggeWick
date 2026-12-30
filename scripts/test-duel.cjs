@@ -8,6 +8,11 @@ const ts = require('typescript');
 
 const sql = new DatabaseSync(':memory:');
 const db = {
+  withTransactionAsync: async task => {
+    sql.exec('BEGIN');
+    try { await task(); sql.exec('COMMIT'); }
+    catch (error) { sql.exec('ROLLBACK'); throw error; }
+  },
   execAsync: async query => sql.exec(query),
   runAsync: async (query, ...args) => sql.prepare(query).run(...args),
   getAllAsync: async (query, ...args) => sql.prepare(query).all(...args),
@@ -36,6 +41,31 @@ function app() {
 const load = app();
 const { enter, balance, cast, intent, chapters, testSparks } = load('duel/game');
 const empty = { level: 0, battle: null };
+
+test('each guardian reacts to impacts, counters once and falls without a counter on a finishing blow', () => {
+  const { turnSounds } = load('duel/sound-events');
+  for (const [level, boss] of ['moth', 'ghost', 'dragon'].entries()) {
+    for (const [spell, castSound] of [['Llama', 'flame'], ['Destello', 'flash']]) {
+      const hit = { spell, grade: 'normal', counter: true, received: 6 };
+      const normal = turnSounds(level, hit);
+      assert.deepEqual(normal.map(event => event.cue),
+        [castSound, 'good', castSound + '-hit', boss + '-hurt', boss + '-attack', 'hurt']);
+      assert.deepEqual(normal.map(event => event.at), [.06, .29, .35, .41, .59, .81]);
+      const final = turnSounds(level, { ...hit, grade: 'perfect', counter: false, received: 0 });
+      assert.deepEqual(final.map(event => event.cue), [castSound, 'perfect', castSound + '-hit', boss + '-fall']);
+      const miss = turnSounds(level, { ...hit, grade: 'miss' });
+      assert.deepEqual(miss.map(event => event.cue), ['miss', boss + '-attack', 'hurt']);
+    }
+  }
+});
+
+test('the sound of a shield distinguishes full, partial and missed blocks', () => {
+  const { turnSounds } = load('duel/sound-events');
+  const cues = (grade, received) => turnSounds(2, { spell: 'Escudo', grade, received, counter: true }).map(e => e.cue);
+  assert.deepEqual(cues('perfect', 0), ['shield', 'dragon-attack', 'block']);
+  assert.deepEqual(cues('normal', 12), ['shield', 'dragon-attack', 'block', 'hurt']);
+  assert.deepEqual(cues('miss', 24), ['miss', 'dragon-attack', 'hurt']);
+});
 
 test('each projectile travels from the book to the boss within the play area across phone and tablet layouts', () => {
   const { battleLayout, projectileFrame } = load('duel/battle-layout');
@@ -210,6 +240,71 @@ test('reset clears active and completed games without changing reading credit or
     assert.deepEqual(after.days, before.days);
     assert.deepEqual(after.activity, before.activity);
   }
+});
+
+test('daily targets persist, split sessions at midnight and count a reread once per day', async () => {
+  const library = load('library/book-repository');
+  const profile = load('profile/profile-repository');
+  const goals = load('profile/reading-goals');
+  const { localDateKey, shiftDateKey } = load('profile/reading-streak');
+  const yesterday = shiftDateKey(localDateKey(), -1);
+  await library.insertBook({ id: 'daily', title: 'Test', originalFileName: 'daily.pdf', filePath: 'daily.pdf',
+    fileSize: 10, dateAdded: '2025-03-01' });
+  await profile.getReadingActivitySummary();
+  await db.runAsync('INSERT OR IGNORE INTO reading_activity_days VALUES (?, ?)', yesterday, yesterday);
+  await db.runAsync('INSERT INTO reading_page_visits(book_id, page, activity_date) VALUES (?, ?, ?)', 'daily', 3, yesterday);
+  await profile.recordReadingActivity('daily', [3, 4, 4]);
+  await profile.recordReadingActivity('daily', [4]);
+  const stats = await profile.getReadingActivitySummary();
+  assert.equal(stats.pagesToday, 2);
+  assert.equal(stats.pagesRead, 2);
+  assert.ok(stats.activeDays.includes(localDateKey()));
+  assert.equal((await profile.getBookReadingActivity('daily')).find(day => day.date === yesterday).pages[0], 3);
+  const start = new Date(2030, 11, 31, 23, 59);
+  for (const seconds of [30, 120, 180, 180, 90]) {
+    await library.saveBookReadingSession('daily', 'at-midnight', start.getTime(), seconds);
+  }
+  assert.equal((await goals.getGoalProgress(start)).minutesToday, 1);
+  assert.equal((await goals.getGoalProgress(new Date(2031, 0, 1))).minutesToday, 2);
+  assert.equal((await library.getBookById('daily')).readingTimeSeconds, 180);
+  const target = { unit: 'pages', pages: 35, minutes: 25, books: 17 };
+  await goals.saveReadingGoals(target);
+  await assert.rejects(goals.saveReadingGoals({ ...target, minutes: 1441 }));
+  await assert.rejects(goals.saveReadingGoals({ ...target, books: 0 }));
+  await assert.rejects(goals.saveReadingGoals({ ...target, pages: 0.5 }));
+  const saved = await app()('profile/reading-goals').getGoalProgress();
+  for (const [key, value] of Object.entries(target)) assert.equal(saved[key], value);
+  await library.deleteBook('daily');
+});
+
+test('annual goals count automatic and manual finishes once, and migrate only dated last-page visits', async () => {
+  const library = load('library/book-repository');
+  const goals = load('profile/reading-goals');
+  const profile = load('profile/profile-repository');
+  await profile.getReadingActivitySummary();
+  const current = new Date().getFullYear();
+  for (const id of ['auto', 'manual', 'old', 'undated']) {
+    await library.insertBook({ id, title: id, originalFileName: id, filePath: id, fileSize: 10, dateAdded: '2025-03-01' });
+  }
+  await library.updateReadingProgress('auto', 10, 10);
+  await library.updateReadingProgress('auto', 8, 10);
+  await library.updateReadingProgress('auto', 10, 10);
+  await library.setBookReadingState('manual', 'finished');
+  await library.setBookReadingState('manual', 'finished');
+  assert.equal((await goals.getGoalProgress()).finished, 2);
+  await library.setBookReadingState('manual', 'reading');
+  assert.equal((await goals.getGoalProgress()).finished, 1);
+  assert.equal((await goals.getGoalProgress(new Date(current + 1, 0, 1))).finished, 0);
+  const lastYear = (current - 1) + '-12-31';
+  await db.runAsync('INSERT OR IGNORE INTO reading_activity_days VALUES (?, ?)', lastYear, lastYear);
+  await db.runAsync('INSERT INTO reading_page_visits(book_id, page, activity_date) VALUES (?, ?, ?)', 'old', 5, lastYear);
+  sql.exec(`DELETE FROM schema_migrations WHERE migration_id = 'reading_finishes_v1';
+    DROP TRIGGER record_book_finish;
+    UPDATE books SET current_page=5, total_pages=5 WHERE id IN ('old','undated');`);
+  const restored = app()('profile/reading-goals');
+  assert.equal((await restored.getGoalProgress(new Date(current - 1, 11, 31))).finished, 1);
+  assert.equal((await restored.getGoalProgress()).finished, 1);
+  for (const id of ['auto', 'manual', 'old', 'undated']) await library.deleteBook(id);
 });
 
 test('retired encounters end the story and preserve earned decorations', async () => {

@@ -1,8 +1,7 @@
 import { Image } from 'expo-image';
 import { createContext, useContext, useLayoutEffect, useRef, type ComponentProps } from 'react';
 
-// The widget records a non-interactive copy of the same shelf. Track local artwork
-// there only, including replacement covers mounted after a failed image load.
+// Both the library and widget wait for artwork, including fallback covers.
 export const PendingArtwork = createContext<Set<symbol> | null>(null);
 
 export function ShelfImage(props: ComponentProps<typeof Image>) {

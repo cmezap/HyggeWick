@@ -1,7 +1,7 @@
 import { useAppViewport } from '@/components/app-viewport';
 import { Stack, useFocusEffect, useLocalSearchParams, usePathname, useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
+import { Alert, BackHandler, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -12,8 +12,9 @@ import { BookCategoryIcon, BookCategorySheet } from '@/components/book-category-
 import { RelatedAuthorBooks } from '@/components/related-author-books';
 import { ReadingConstellation } from '@/components/reading-constellation';
 import { ReadingStateIcon, readingStateOptions } from '@/components/reading-state-icon';
+import { Skeleton, SkeletonGroup, SkeletonLine } from '@/components/ui/skeleton';
 import { ThemedText } from '@/components/themed-text';
-import { BookCover } from '@/components/book-cover';
+import { BookCover, BookCoverSkeleton } from '@/components/book-cover';
 import { ThemedView } from '@/components/themed-view';
 import { ReadingNoteEditor } from '@/components/reading-note-editor';
 import { Button, IconButton } from '@/components/ui';
@@ -350,19 +351,49 @@ function BookDetail({ id }: { id: string }) {
       <ThemedText type="smallBold" themeColor="textSecondary" numberOfLines={1}>Ficha del libro</ThemedText>
       <View style={styles.topBarSpacer} />
     </View>
-    {book ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.contextNav} style={[styles.contextNavScroll, { borderBottomColor: theme.divider }]}>
+    {book || loading ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.contextNav} style={[styles.contextNavScroll, { borderBottomColor: theme.divider }]}>
       {([
         ['resumen', 'Resumen', 'book.closed'],
         ['actividad', 'Actividad', 'chart.bar'],
         ['diario', 'Diario', 'calendar'],
         ['recuerdos', 'Recuerdos', 'quote.opening']
-      ] as const).map(([section, label, symbol]) => <Pressable key={section} accessibilityRole="button" accessibilityState={{ selected: activeSection === section }}
+      ] as const).map(([section, label, symbol]) => <Pressable key={section} disabled={loading} accessibilityRole="button" accessibilityState={{ selected: activeSection === section }}
         onPress={() => scrollToSection(section)} style={[styles.contextNavItem, activeSection === section && { borderBottomColor: theme.accent, borderBottomWidth: 2 }]}>
         <SymbolView name={{ ios: symbol, android: section === 'resumen' ? 'menu_book' : section === 'actividad' ? 'bar_chart' : section === 'recuerdos' ? 'format_quote' : 'calendar_month', web: section === 'resumen' ? 'menu_book' : section === 'actividad' ? 'bar_chart' : section === 'recuerdos' ? 'format_quote' : 'calendar_month' }} size={15} tintColor={activeSection === section ? theme.accent : theme.textMuted} />
         <ThemedText type="small" style={{ color: activeSection === section ? theme.text : theme.textMuted }}>{label}</ThemedText>
       </Pressable>)}
     </ScrollView> : null}
-    {loading || !contentWidth ? <View style={styles.loading}><ActivityIndicator color={theme.accent} /></View> : book ? <ScrollView ref={scrollRef} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+    {loading || !contentWidth ? (
+      <SkeletonGroup label="Cargando ficha del libro" style={styles.scrollContent}>
+        <View style={[styles.content, { width: contentWidth }]}>
+          <View style={styles.summary}>
+            <View style={[styles.hero, compactSummary && styles.heroCompact]}>
+              <BookCoverSkeleton style={[styles.cover, compactSummary && styles.coverCompact]} />
+              <View style={[styles.heroCopy, compactSummary && styles.heroCopyCompact]}>
+                <SkeletonLine width="55%" />
+                <View style={{ marginTop: styles.title.marginTop }}>
+                  <SkeletonLine width="92%" height={styles.title.lineHeight} />
+                </View>
+                <SkeletonLine width="68%" height={styles.author.lineHeight} />
+                <SkeletonLine width="47%" />
+                <View style={styles.primaryActions}>
+                  <Skeleton style={{ width: 180, height: Layout.standardTouchTarget }} />
+                  <View style={styles.summaryIcons}>
+                    {[0, 1, 2, 3].map(index => <Skeleton key={index} style={styles.iconSkeleton} />)}
+                  </View>
+                </View>
+                <View style={styles.readingStateActions}>
+                  <SkeletonLine width="44%" />
+                  <View style={styles.readingStateButtons}>
+                    {readingStateOptions.map(({ state }) => <Skeleton key={state} style={styles.iconSkeleton} />)}
+                  </View>
+                </View>
+              </View>
+            </View>
+          </View>
+        </View>
+      </SkeletonGroup>
+    ) : book ? <ScrollView ref={scrollRef} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
       onLayout={({ nativeEvent }) => {
         scrollViewport.current.height = nativeEvent.layout.height;
         updateConstellationVisibility();
@@ -417,7 +448,7 @@ function BookDetail({ id }: { id: string }) {
                     icon={<SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} size={21} tintColor={theme.textSecondary} />} />
                   <IconButton accessibilityLabel="Eliminar libro" variant="subtle" onPress={confirmDeleteBook}
                     disabled={deleting} accessibilityState={{ busy: deleting }}
-                    icon={deleting ? <ActivityIndicator size="small" color={theme.error} /> :
+                    icon={deleting ? <Skeleton style={{ width: 21, height: 21 }} /> :
                       <SymbolView name={{ ios: 'trash', android: 'delete_outline', web: 'delete_outline' }} size={21} tintColor={theme.error} />} />
                 </View>
               </View>
@@ -431,7 +462,7 @@ function BookDetail({ id }: { id: string }) {
                       accessibilityLabel={label} accessibilityHint="Cambia el estado de lectura"
                       accessibilityState={{ selected, busy: saving }} disabled={savingReadingState !== null}
                       onPress={() => void changeReadingState(state)}
-                      icon={saving ? <ActivityIndicator size="small" color={theme.accent} /> :
+                      icon={saving ? <Skeleton style={{ width: 21, height: 21 }} /> :
                         <ReadingStateIcon state={state} color={selected ? theme.accent : theme.textSecondary} />} />;
                   })}
                 </View>
@@ -537,7 +568,9 @@ function BookDetail({ id }: { id: string }) {
               </View>;
             })}
           </View> : null}
-          {memoriesLoading ? <View style={styles.quotesLoading}><ActivityIndicator color={theme.accent} /></View> : null}
+          {memoriesLoading ? <SkeletonGroup label="Cargando recuerdos" style={styles.quotesLoading}>
+            <SkeletonLine width="48%" /><SkeletonLine /><SkeletonLine width="78%" />
+          </SkeletonGroup> : null}
           {!memoriesLoading && (!showFullCollection || !hasMemories) && !fragments.length && !quotesError && !highlightsError ? <View style={styles.fragmentInvitation}>
             <ThemedText style={styles.memoryPreview} themeColor="accent">La próxima página puede tener algo que quieras guardar.</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
@@ -628,6 +661,7 @@ const styles = StyleSheet.create({
   title: { fontFamily: Typography.literary.fontFamily, fontSize: 29, lineHeight: 34, marginTop: 1 },
   author: { fontSize: 17, lineHeight: 22 }, eyebrow: { letterSpacing: 1.5, fontSize: 10 },
   primaryActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two, marginTop: Spacing.two },
+  iconSkeleton: { width: Layout.standardTouchTarget, height: Layout.standardTouchTarget, borderRadius: Radii.pill },
   summaryIcons: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   readingStateActions: { gap: Spacing.one, marginTop: Spacing.two },
   readingStateButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.one },
@@ -667,13 +701,12 @@ const styles = StyleSheet.create({
   phoneCountLabel: { width: '100%', textAlign: 'center', fontSize: 12, lineHeight: 17 },
   memoryCountButton: { minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 5, paddingVertical: Spacing.one, paddingHorizontal: 2 },
   memoryCountValue: { fontFamily: Typography.literary.fontFamily, fontSize: 21, lineHeight: 25 },
-  quotesLoading: { minHeight: 64, alignItems: 'center', justifyContent: 'center' },
+  quotesLoading: { minHeight: 64, justifyContent: 'center' },
   fragmentMark: { width: 4, alignSelf: 'stretch', borderRadius: Radii.small },
   memoryEntry: { borderWidth: Borders.subtle, borderRadius: Radii.medium, padding: Spacing.three, flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   memoryText: { flex: 1, minWidth: 0, gap: Spacing.one }, memoryPreview: { fontFamily: Typography.literary.fontFamily, fontSize: 17, lineHeight: 25 },
   collectionActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.three },
   collectionAction: { alignSelf: 'flex-start', paddingVertical: Spacing.two },
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   errorState: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.five, gap: Spacing.three },
   errorNotice: { position: 'absolute', bottom: Spacing.three, left: Spacing.three, right: Spacing.three, padding: Spacing.three, borderRadius: Radii.medium },
 });

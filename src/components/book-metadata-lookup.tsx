@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Image } from 'expo-image';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
+import { Skeleton, SkeletonGroup, SkeletonLine } from '@/components/ui/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Surface } from '@/components/ui';
 import { lookupOpenLibraryIsbn, lookupOpenLibraryResult, normalizeIsbn, searchOpenLibrary,
@@ -97,10 +98,29 @@ export function BookMetadataLookup({ isbn, initialTitle, initialAuthor, disabled
           accessibilityLabel="Autor para buscar" placeholder="Autor" placeholderTextColor={theme.textMuted}
           returnKeyType="search" maxLength={120} onSubmitEditing={() => void search()} style={inputStyle} />
       </>}
-      <Button title="Buscar en Open Library" variant="secondary" size="small" loading={loading} disabled={disabled} onPress={() => void search()} />
+      <Button title="Buscar en Open Library" variant="secondary" size="small" disabled={busy} accessibilityState={{ busy: loading }} onPress={() => void search()} />
     </View>
     {message ? <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">{message}</ThemedText> : null}
-    {!candidate && results.length ? <View style={styles.section}>
+    {loading && mode === 'book' && !results.length ? (
+      <SkeletonGroup label="Buscando libros" style={styles.section}>
+        {[0, 1, 2].map(index => (
+          <View key={index} style={[styles.result, { borderColor: theme.divider }]}>
+            <Skeleton style={styles.thumbnail} />
+            <View style={styles.resultCopy}>
+              <SkeletonLine width="62%" />
+            </View>
+          </View>
+        ))}
+      </SkeletonGroup>
+    ) : loading ? (
+      <SkeletonGroup label="Cargando vista previa" style={[styles.preview, { borderColor: theme.divider }]}>
+        <SkeletonLine width="56%" />
+        <SkeletonLine height={Typography.body.lineHeight} width="68%" />
+        <SkeletonLine width="47%" />
+        <Skeleton style={styles.cover} />
+      </SkeletonGroup>
+    ) : null}
+    {!loading && !candidate && results.length ? <View style={styles.section}>
       <ThemedText type="smallBold">Elige un resultado</ThemedText>
       {results.map((result) => <Pressable key={result.workKey} accessibilityRole="button" disabled={busy}
         onPress={() => void selectResult(result)} style={[styles.result, { borderColor: theme.divider }]}>

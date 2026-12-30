@@ -3,10 +3,11 @@ import { type HighlightTappedEventPayload, type OnErrorEventPayload, type OnPage
 import { File } from 'expo-file-system';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, BackHandler, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, AppState, BackHandler, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { useReducedMotion } from 'react-native-reanimated';
 
+import { Skeleton, SkeletonGroup, SkeletonLine } from '@/components/ui/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { ReadingNoteEditor } from '@/components/reading-note-editor';
@@ -682,12 +683,11 @@ export default function ReaderScreen() {
               onTextSelectionCancelled={handleSelectionCancelled} onSelectionUnavailable={handleSelectionUnavailable}
               onHighlightTapped={handleHighlightTapped} />
           </View>
-        ) : (
+        ) : loadState === 'loading' ? null : (
           <View style={styles.state}>
-            {loadState === 'loading' ? <ActivityIndicator color={theme.accent} /> : null}
             <ThemedText type={loadState === 'error' || loadState === 'missing' ? 'subtitle' : 'default'}
               themeColor={loadState === 'error' ? 'error' : 'textSecondary'}>
-              {loadState === 'loading' ? 'Abriendo el libro…' : loadState === 'missing' ? 'Archivo no disponible' : errorMessage}
+              {loadState === 'missing' ? 'Archivo no disponible' : errorMessage}
             </ThemedText>
             {loadState === 'missing' ? <ThemedText type="small" themeColor="textMuted">
               {book ? `No se encontró el PDF de “${book.title}” en el almacenamiento local.` : 'Este libro ya no está en la biblioteca.'}
@@ -745,12 +745,15 @@ export default function ReaderScreen() {
             </ScrollView>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.annotationList}>
               {activeAnnotationTab !== 'chapters' && (annotationListsLoading || (activeAnnotationTab === 'fragments' && highlightsLoading)) ? (
-                <View style={styles.annotationLoadingRow}>
-                  <ActivityIndicator size="small" color={theme.accent} />
-                  <ThemedText type="small" themeColor="textMuted">Cargando…</ThemedText>
-                </View>
-              ) : null}
-
+                <SkeletonGroup label="Cargando anotaciones" style={[styles.annotationCard, { borderColor: theme.border }]}>
+                  <Skeleton style={{ width: 18, height: 18 }} />
+                  <View style={styles.annotationCardBody}>
+                    <SkeletonLine width="90%" />
+                    <SkeletonLine width="58%" />
+                  </View>
+                  <Skeleton style={{ width: 62, height: 30 }} />
+                </SkeletonGroup>
+              ) : <>
               {activeAnnotationTab === 'chapters' ? (
                 chapters.length ? chapters.map((chapter, index) => {
                   const nextChapter = chapters[index + 1];
@@ -866,6 +869,7 @@ export default function ReaderScreen() {
                   </View>
                 )
               ) : null}
+              </>}
             </ScrollView>
           </View>
         </View> : null}
@@ -1024,7 +1028,6 @@ const styles = StyleSheet.create({
   annotationTabsRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, paddingVertical: 2 },
   annotationTabPill: { minHeight: 34, paddingHorizontal: Spacing.two, borderRadius: 12, borderWidth: Borders.subtle, alignItems: 'center', justifyContent: 'center' },
   annotationList: { gap: Spacing.two, paddingBottom: Spacing.two },
-  annotationLoadingRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingVertical: Spacing.one },
   annotationCard: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, padding: Spacing.two, borderRadius: 14, borderWidth: Borders.subtle },
   annotationCardBody: { flex: 1, minWidth: 0, gap: 3 },
   annotationPageBadge: { paddingHorizontal: Spacing.two, paddingVertical: 5, borderRadius: 10 },

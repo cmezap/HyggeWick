@@ -23,6 +23,31 @@ const GuardianGallery = lazy(async () => ({ default: (await import('./guardian-g
 type Panel = 'gallery' | 'guide' | 'reset' | null;
 const prizes = trophyIds.map(id => shelfDecorationArt[id]);
 
+function CampaignArtwork({ wide }: { wide: boolean }) {
+  const theme = useTheme();
+  return (
+    <View style={wide ? s.artWide : s.art}>
+      <Image source={require('../../../assets/images/duel/campaign.jpg')} style={StyleSheet.absoluteFill}
+        contentFit="cover" accessibilityLabel="HyggeWick sonríe al descubrir una brújula dorada que flota sobre su mano" />
+      <LinearGradient pointerEvents="none" colors={[theme.sidebar, theme.sidebar + '00']} locations={[0, .16]}
+        start={wide ? { x: 0, y: .5 } : { x: .5, y: 1 }} end={wide ? { x: 1, y: .5 } : { x: .5, y: 0 }}
+        style={StyleSheet.absoluteFill} />
+    </View>
+  );
+}
+
+export function AdventureLoading({ wide }: { wide: boolean }) {
+  const theme = useTheme();
+  return <>
+    <View style={s.between}><Text type="title">Progreso</Text></View>
+    <View style={[s.banner, { borderColor: theme.border, backgroundColor: theme.sidebar }, wide && s.horizontal]}
+      accessible accessibilityLabel="Cargando progreso" accessibilityState={{ busy: true }}>
+      <CampaignArtwork wide={wide} />
+      {wide && <View style={[s.copy, { flex: 1, minHeight: 268 }]} />}
+    </View>
+  </>;
+}
+
 export function Adventure({ data, wide, reload, read }: {
   data: Progress; wide: boolean; reload: () => void; read: () => void;
 }) {
@@ -97,13 +122,7 @@ export function Adventure({ data, wide, reload, read }: {
         onPress={() => setPanel('guide')} />
     </View>
     <View style={[s.banner, { borderColor: theme.border, backgroundColor: theme.sidebar }, wide && s.horizontal]}>
-      <View style={wide ? { flex: 1.55 } : { width: '100%', aspectRatio: 2 }}>
-        <Image source={require('../../../assets/images/duel/campaign.jpg')} style={StyleSheet.absoluteFill}
-          contentFit="cover" accessibilityLabel="HyggeWick sonríe al descubrir una brújula dorada que flota sobre su mano" />
-        <LinearGradient pointerEvents="none" colors={[theme.sidebar, theme.sidebar + '00']} locations={[0, .16]}
-          start={wide ? { x: 0, y: .5 } : { x: .5, y: 1 }} end={wide ? { x: 1, y: .5 } : { x: .5, y: 0 }}
-          style={StyleSheet.absoluteFill} />
-      </View>
+      <CampaignArtwork wide={wide} />
       <View style={[s.copy, wide && { flex: 1 }]}>
         <Text type="smallBold" themeColor="accent" style={s.tag}>
           {complete ? '✦  AVENTURA COMPLETADA' : `✦  CAPÍTULO 0${level + 1}  ·  ${chapter.place.toUpperCase()}`}
@@ -135,7 +154,7 @@ export function Adventure({ data, wide, reload, read }: {
       ].map(({ icon, label, value }, i) => <View key={label} style={[s.highlight, {
         width: wide ? '25%' : '50%', borderLeftWidth: i % (wide ? 4 : 2) ? 1 : 0, borderColor: theme.divider,
       }]}>
-        {(wide || width > 480) && <Image source={icon} contentFit="contain" style={{ width: 44, height: 48 }} />}
+        {(wide || width > 480) && <Image source={icon} contentFit="contain" style={s.highlightIcon} />}
         <View style={{ flexShrink: 1 }}>
           <Text type="subtitle">{value}</Text>
           <Text type="small" themeColor="textSecondary">{label}</Text>
@@ -199,9 +218,12 @@ export function Adventure({ data, wide, reload, read }: {
 
 const s = StyleSheet.create({
   highlights: { flexDirection: 'row', flexWrap: 'wrap', rowGap: Spacing.three },
+  highlightIcon: { width: 44, height: 48 },
   highlight: { flexDirection: 'row', gap: Spacing.two, alignItems: 'center', paddingHorizontal: Spacing.two },
   between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
   group: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two },
+  artWide: { flex: 1.55 },
+  art: { width: '100%', aspectRatio: 2 },
   banner: { borderRadius: Radii.large, overflow: 'hidden', borderWidth: 1 },
   horizontal: { flexDirection: 'row-reverse' },
   copy: { padding: Spacing.four, gap: 12, justifyContent: 'center' },

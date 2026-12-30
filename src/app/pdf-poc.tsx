@@ -1,7 +1,7 @@
 import { PdfView, type OnErrorEventPayload, type OnLoadCompleteEventPayload, type OnPageChangedEventPayload } from '@kishannareshpal/expo-pdf';
 import { File } from 'expo-file-system';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
@@ -86,7 +86,6 @@ export default function PdfPocScreen() {
           </View>
         ) : (
           <View style={styles.viewer}>
-            {!readingState ? <ActivityIndicator style={styles.loadingOverlay} color={theme.accent} /> : null}
             <PdfView
               key={selectedBook.id}
               style={styles.pdf}
@@ -117,9 +116,7 @@ export default function PdfPocScreen() {
         </ThemedText>
       </View>
 
-      {loadingBooks ? (
-        <View style={styles.centerState}><ActivityIndicator color={theme.accent} /><ThemedText themeColor="textMuted">Buscando PDFs locales…</ThemedText></View>
-      ) : loadError ? (
+      {loadingBooks ? null : loadError ? (
         <View style={styles.centerState}><ThemedText themeColor="error">{loadError}</ThemedText></View>
       ) : books.length === 0 ? (
         <View style={styles.centerState}><ThemedText>No hay PDFs importados para probar.</ThemedText><ThemedText type="small" themeColor="textMuted">Importa documentos desde Biblioteca y vuelve a abrir esta ruta.</ThemedText></View>
@@ -163,6 +160,5 @@ const styles = StyleSheet.create({
   readerTitle: { flex: 1, textAlign: 'center' },
   viewer: { flex: 1, backgroundColor: '#eeeeee' },
   pdf: { flex: 1 },
-  loadingOverlay: { position: 'absolute', top: Spacing.four, alignSelf: 'center', zIndex: 1 },
   centerState: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.four, gap: Spacing.two },
 });

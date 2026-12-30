@@ -1,5 +1,6 @@
 import { libraryDatabase } from '../library/book-repository';
 import { getReadingActivitySummary } from '../profile/profile-repository';
+import { getGoalProgress } from '../profile/reading-goals';
 import { shiftDateKey } from '../profile/reading-streak';
 import { chapters, type Day, type Quest } from './game';
 
@@ -43,7 +44,7 @@ export async function loadProgress() {
       ? (await db.getFirstAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} JOIN books ON books.id = ${table}.book_id`))!.n
       : 0));
   return {
-    ...await loadQuest(), activity, visits, days, seconds, earned: Math.floor(seconds / 600) + bonuses,
+    ...await loadQuest(), goals: await getGoalProgress(), activity, visits, days, seconds, earned: Math.floor(seconds / 600) + bonuses,
     phrases: counts[0]! + counts[1]!, notes: counts[2]!, bookmarks: counts[3]!,
   };
 }

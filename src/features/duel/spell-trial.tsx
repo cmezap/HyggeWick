@@ -1,5 +1,5 @@
 import { Canvas, Circle, Group, Path, RadialGradient, vec, usePathValue } from '@shopify/react-native-skia';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useContext, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion,
@@ -11,6 +11,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { spellArt } from './art';
+import { DuelSounds } from './duel-audio';
 import { Glow } from './glow';
 import { runeGrade, shieldCenter, shieldEdge, shieldGrade, trialDuration, type Challenge, type Point } from './trials';
 
@@ -18,6 +19,7 @@ export function SpellTrial({ challenge, width, height }: {
   challenge: Challenge; width: number; height: number;
 }) {
   const { spell, rune, resolve } = challenge;
+  const { play, stop } = useContext(DuelSounds);
   const shield = spell === 'Escudo';
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
@@ -46,12 +48,17 @@ export function SpellTrial({ challenge, width, height }: {
   useFrameCallback(useCallback(({ timeSinceFirstFrame }: FrameInfo) => {
     'worklet';
     if (done.value) return;
+    if (timeSinceFirstFrame < trialDuration &&
+      ((elapsed.value < trialDuration - 800 && timeSinceFirstFrame >= trialDuration - 800) ||
+       (elapsed.value < trialDuration - 400 && timeSinceFirstFrame >= trialDuration - 400))) {
+      scheduleOnRN(play, 'tick');
+    }
     elapsed.value = timeSinceFirstFrame;
     if (timeSinceFirstFrame >= trialDuration) {
       done.value = true;
       scheduleOnRN(resolve, 'miss');
     }
-  }, [done, elapsed, resolve]));
+  }, [done, elapsed, resolve, play]));
 
   const position = useDerivedValue(() => {
     const phase = (elapsed.value / (reduced ? 1500 : 1000)) % 2;
@@ -69,6 +76,8 @@ export function SpellTrial({ challenge, width, height }: {
   const finishStroke = (stroke: Point[]) => resolve(runeGrade(rune, stroke));
   const draw = Gesture.Pan().minDistance(0).maxPointers(1)
     .onBegin(({ x, y }) => {
+      if (done.value) return;
+      scheduleOnRN(play, 'draw');
       points.value = [{ x: (x - left) * 100 / size, y: (y - top) * 100 / size }];
     })
     .onUpdate(({ x, y }) => {
@@ -86,6 +95,9 @@ export function SpellTrial({ challenge, width, height }: {
       if (done.value || !success) return;
       done.value = true;
       scheduleOnRN(finishStroke, [...points.value, { x: (x - left) * 100 / size, y: (y - top) * 100 / size }]);
+    })
+    .onFinalize((_, success) => {
+      if (!success) scheduleOnRN(stop, 'draw');
     });
 
   return <GestureDetector gesture={shield ? tap : draw}>

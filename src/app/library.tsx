@@ -1,21 +1,24 @@
 import { useAppViewport } from '@/components/app-viewport';
 import { pickPdf } from '@/features/library/pick-pdf';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Image } from 'expo-image';
+import { Image, type ImageRef } from 'expo-image';
+import { addDatabaseChangeListener } from 'expo-sqlite';
 import { SymbolView } from 'expo-symbols';
 import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
-  ActivityIndicator, Alert, BackHandler, FlatList, Pressable, StyleSheet, TextInput, View,
+  Alert, AppState, BackHandler, FlatList, Pressable, StyleSheet, TextInput, View,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useReducedMotion } from 'react-native-reanimated';
 
+import { SkeletonGroup } from '@/components/ui/skeleton';
 import { ThemedText } from '@/components/themed-text';
+import { StableSymbol } from '@/components/stable-symbol';
 import { BookCategoryIcon, BookCategorySheet } from '@/components/book-category-sheet';
-import { BookCover } from '@/components/book-cover';
+import { BookCover, BookCoverSkeleton } from '@/components/book-cover';
 import { useShelfWidget } from '@/components/shelf-widget';
-import { LibraryShelfRow } from '@/components/library-shelf';
+import { LibraryShelfRow, ShelfReveal, ShelfSkeleton } from '@/components/library-shelf';
 import { ReadingStateIcon, readingStateOptions } from '@/components/reading-state-icon';
 import { ShelfMenu, type ShelfMenuAction, type ShelfMenuPlacement } from '@/components/shelf-menu';
 import { ShelfDecorationSheet } from '@/components/shelf-decoration-sheet';
@@ -27,12 +30,15 @@ import { Borders, Colors, Layout, Radii, Spacing, Typography } from '@/theme';
 import { getLibraryGridLayout, LibraryContentPadding as CONTENT_PADDING } from '@/theme/layout';
 import { DocumentStorageError, getLibraryBooks, removeImportedDocument, type ImportedDocument } from '@/features/library/document-storage';
 import {
-  DEFAULT_LIBRARY_VIEW_PREFERENCES, formatReadingTime, getBookCategories, getLibraryShelfDecorations, getLibraryShelfLayouts,
-  getLibraryShelfOrders, getLibraryViewPreferences, saveLibraryShelfLayout, saveLibraryViewPreferences, setBookFavorite, setBookReadingState,
+  DEFAULT_LIBRARY_VIEW_PREFERENCES, formatReadingTime, getBookCategories, getCachedLibraryViewPreferences,
+  getLibraryShelfDecorations, getLibraryShelfLayouts, getLibraryShelfOrders, getLibraryViewPreferences,
+  saveLibraryShelfLayout, saveLibraryViewPreferences, setBookFavorite, setBookReadingState,
   type Book, type BookCategory, type LibraryViewPreferences, type ReadingState,
 } from '@/features/library/book-repository';
+import { getLibraryArtworkSources } from '@/features/library/library-artwork';
 import {
-  getLibraryShelves, type CabinetDecorationId, type ShelfDecorationId, type ShelfDecorations, type ShelfKey, type ShelfOrders,
+  getLibraryShelves, type CabinetDecorationId, type LibraryShelf, type ShelfDecorationId, type ShelfDecorations,
+  type ShelfKey, type ShelfOrders,
 } from '@/features/library/library-shelves';
 import {
   addShelfDecorations, addShelfSection, deleteShelfSection, getCurrentShelfLayout, getPlacedDecorations, groupShelfSeries,
@@ -52,6 +58,10 @@ type ShelfMenuTarget = { key: ShelfKey; placement: ShelfMenuPlacement } & (
   | { kind: 'decoration'; id: ShelfDecorationId }
 );
 
+type LibraryListItem =
+  | { kind: 'shelf'; shelf: LibraryShelf; index: number }
+  | { kind: 'grid-row'; key: string; books: Book[] };
+
 const viewModes = [
   { mode: 'grid', label: 'Cuadrícula', icon: { ios: 'square.grid.2x2', android: 'grid_view', web: 'grid_view' } },
   { mode: 'shelves', label: 'Estantes', icon: { ios: 'books.vertical', android: 'shelves', web: 'shelves' } },
@@ -62,8 +72,16 @@ const shelfGroupingOptions = [
   { value: 'reading-state', label: 'Estado de lectura' },
 ] as const;
 
-const HERO_IMAGE = require('../../assets/images/Hero_Biblioteca.png');
-const CLOUD_OVERLAY = require('../../assets/images/library-clouds.png');
+const HERO_CONTENT_POSITION = { right: 0, top: '35%' } as const;
+const HERO_WIDE_LOCATIONS = [0, 0.18, 0.42, 0.9, 1] as const;
+const HERO_COMPACT_LOCATIONS = [0, 0.38, 0.72, 0.94, 1] as const;
+const HERO_VERTICAL_LOCATIONS = [0, 0.13, 0.82, 1] as const;
+const PLUS_ICON = { ios: 'plus', android: 'add', web: 'add' } as const;
+const SEARCH_ICON = { ios: 'magnifyingglass', android: 'search', web: 'search' } as const;
+const CLOSE_ICON = { ios: 'xmark', android: 'close', web: 'close' } as const;
+const SORT_ICON = { ios: 'arrow.up.arrow.down', android: 'sort', web: 'sort' } as const;
+const WIDGET_ICON = { ios: 'square.grid.2x2', android: 'widgets', web: 'widgets' } as const;
+const SPARKLES_ICON = { ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' } as const;
 const viewSaveError = 'No se pudo guardar la vista de la biblioteca. Inténtalo de nuevo.';
 const stateMenuWidth = 168;
 const stateMenuHeight = Layout.standardTouchTarget * readingStateOptions.length + Spacing.two * 2 + Borders.subtle * 2;
@@ -83,24 +101,70 @@ function friendlyError(error: unknown) {
   return 'No se pudo completar la acción. Inténtalo de nuevo.';
 }
 
-const favoriteFlame = require('../../assets/images/favorite-flame.png');
+const LibraryHeroArtwork = memo(function LibraryHeroArtwork({
+  source,
+  isWide,
+  background,
+}: {
+  source: ImageRef | number;
+  isWide: boolean;
+  background: string;
+}) {
+  const horizontalColors = useMemo(
+    () => [background, `${background}90`, `${background}00`, `${background}00`, background] as const,
+    [background],
+  );
+  const verticalColors = useMemo(
+    () => [background, `${background}00`, `${background}00`, background] as const,
+    [background],
+  );
 
-function FavoriteFlame({ lit }: { lit: boolean }) {
+  return (
+    <View pointerEvents="none" style={[styles.heroArtworkWrap, !isWide && styles.heroArtworkWrapCompact]}>
+      <View style={styles.heroArtworkFrame}>
+        <Image
+          source={source}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          contentPosition={HERO_CONTENT_POSITION}
+          cachePolicy="memory-disk"
+          priority="high"
+          transition={0}
+          accessible={false}
+        />
+        <LinearGradient
+          colors={horizontalColors}
+          locations={isWide ? HERO_WIDE_LOCATIONS : HERO_COMPACT_LOCATIONS}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={StyleSheet.absoluteFill}
+        />
+        <LinearGradient
+          colors={verticalColors}
+          locations={HERO_VERTICAL_LOCATIONS}
+          style={StyleSheet.absoluteFill}
+        />
+      </View>
+    </View>
+  );
+});
+
+const FavoriteFlame = memo(function FavoriteFlame({ lit, source }: { lit: boolean; source: ImageRef | number }) {
   const theme = useTheme();
   const reducedMotion = useReducedMotion();
   return (
     <View style={styles.favoriteIcon} pointerEvents="none">
-      <Image source={favoriteFlame} style={StyleSheet.absoluteFill} tintColor={theme.textMuted} accessible={false} />
+      <Image source={source} style={StyleSheet.absoluteFill} tintColor={theme.textMuted} cachePolicy="memory-disk" priority="high" transition={0} accessible={false} />
       <Animated.View style={[StyleSheet.absoluteFill, {
         opacity: lit ? 1 : 0.14,
         transitionProperty: 'opacity',
         transitionDuration: reducedMotion ? 0 : 220,
       }]}>
-        <Image source={favoriteFlame} style={StyleSheet.absoluteFill} accessible={false} />
+        <Image source={source} style={StyleSheet.absoluteFill} cachePolicy="memory-disk" priority="high" transition={0} accessible={false} />
       </Animated.View>
     </View>
   );
-}
+});
 
 function ReadingStateTrigger({ book, open, width }: { book: Book; open: (book: Book, anchor: ViewInstance) => void; width: number }) {
   const theme = useTheme();
@@ -145,12 +209,15 @@ export default function LibraryScreen() {
     openWidget({ id: Number(widget), sort, compact: !isWide, width: widgetWidth });
     router.setParams({ widget: undefined });
   }, [isWide, openWidget, router, sort, widget, widgetWidth]);
+  const [artwork] = useState(getLibraryArtworkSources);
   const [filter, setFilter] = useState<FilterMode>('all');
-  const [viewPreferences, setViewPreferences] = useState<LibraryViewPreferences | null>(null);
+  const [viewPreferences, setViewPreferences] = useState<LibraryViewPreferences | null>(() => getCachedLibraryViewPreferences());
   const { viewMode, shelfGrouping, cabinetDecorations } = viewPreferences ?? DEFAULT_LIBRARY_VIEW_PREFERENCES;
   const [shelfData, setShelfData] = useState<ShelfData | null>(null);
   const [shelfError, setShelfError] = useState(false);
-  const [shelfLoadAttempt, setShelfLoadAttempt] = useState(0);
+  const dirty = useRef({ books: true, shelves: true });
+  const booksRequest = useRef(0);
+  const [firstShelfImages] = useState(() => new Set<symbol>());
   const [shelfDrafts, setShelfDrafts] = useState<ShelfLayouts>({});
   const [shelfMenu, setShelfMenu] = useState<ShelfMenuTarget | null>(null);
   const [decorationPicker, setDecorationPicker] = useState(false);
@@ -209,14 +276,58 @@ export default function LibraryScreen() {
     }
   }
 
-  const loadBooks = useCallback(async () => {
-    setLoading(true);
-    try { setBooks(await getLibraryBooks()); setErrorMessage(null); }
-    catch { setErrorMessage('No se pudo cargar la biblioteca. Vuelve a intentarlo.'); }
-    finally { setLoading(false); }
+  // Visited tabs stay mounted. Invalidate only the data touched between visits.
+  useEffect(() => {
+    const changes = addDatabaseChangeListener(({ tableName }) => {
+      if (tableName === 'books') dirty.current.books = true;
+      if (tableName === 'book_categories' || tableName.startsWith('library_shelf_')) dirty.current.shelves = true;
+    });
+    const background = AppState.addEventListener('change', state => {
+      if (state === 'background') dirty.current.books = true;
+    });
+    return () => { changes.remove(); background.remove(); };
   }, []);
 
-  useFocusEffect(useCallback(() => { void loadBooks(); }, [loadBooks]));
+  const loadBooks = useCallback(async () => {
+    const request = ++booksRequest.current;
+    dirty.current.books = false;
+    try {
+      const next = await getLibraryBooks();
+      if (request !== booksRequest.current) return;
+      setBooks(next);
+      setErrorMessage(null);
+    } catch {
+      if (request !== booksRequest.current) return;
+      dirty.current.books = true;
+      setErrorMessage('No se pudo cargar la biblioteca. Vuelve a intentarlo.');
+    } finally {
+      if (request === booksRequest.current) setLoading(false);
+    }
+  }, []);
+
+  const loadShelves = useCallback(async () => {
+    dirty.current.shelves = false;
+    setShelfError(false);
+    try {
+      const [categories, decorations, orders, layouts] = await Promise.all([
+        getBookCategories(), getLibraryShelfDecorations(), getLibraryShelfOrders(), getLibraryShelfLayouts(),
+      ]);
+      setShelfData({ categories, decorations, orders, layouts });
+    } catch {
+      dirty.current.shelves = true;
+      setShelfError(true);
+    }
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    function refresh() {
+      if (dirty.current.books) void loadBooks();
+      if (viewMode === 'shelves' && dirty.current.shelves) void loadShelves();
+    }
+    refresh();
+    const resume = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
+    return () => resume.remove();
+  }, [viewMode, loadBooks, loadShelves]));
 
   useEffect(() => {
     let active = true;
@@ -253,18 +364,6 @@ export default function LibraryScreen() {
       setSavingCabinet(false);
     }
   }
-
-  useFocusEffect(useCallback(() => {
-    if (viewMode !== 'shelves') return;
-    let active = true;
-    setShelfData(null);
-    setShelfError(false);
-    void Promise.all([getBookCategories(), getLibraryShelfDecorations(), getLibraryShelfOrders(), getLibraryShelfLayouts()]).then(
-      ([categories, decorations, orders, layouts]) => { if (active) setShelfData({ categories, decorations, orders, layouts }); },
-      () => { if (active) setShelfError(true); },
-    );
-    return () => { active = false; };
-  }, [viewMode, shelfLoadAttempt]));
 
   const finishRemoval = useCallback(async (book: Book) => {
     const document: ImportedDocument = { id: book.id, originalName: book.originalFileName,
@@ -310,7 +409,13 @@ export default function LibraryScreen() {
     return allShelves.flatMap((shelf) => shelfDrafts[shelf.key] ? [shelf] : filtered.has(shelf.key) ? [filtered.get(shelf.key)!] : []);
   }, [allShelves, filteredShelves, shelfDrafts]);
 
+  const shelfLayouts = useMemo(() => new Map(allShelves.map(({ key, books }) => [
+    key, getCurrentShelfLayout(shelfData?.layouts[key], books, shelfData?.decorations[key], shelfData?.orders[key]),
+  ])), [allShelves, shelfData]);
+
   function layoutForShelf(key: ShelfKey): ShelfLayout {
+    const cached = shelfLayouts.get(key);
+    if (cached) return cached;
     return getCurrentShelfLayout(shelfData?.layouts[key], allShelvesByKey.get(key)?.books ?? [], shelfData?.decorations[key], shelfData?.orders[key]);
   }
 
@@ -495,11 +600,13 @@ export default function LibraryScreen() {
   }
 
   // ─── Book Card ───────────────────────────────────────────────────────────────
-  const renderBook = ({ item }: { item: Book }) => {
+  const cellStyle = [styles.bookCell, { width: cellWidth, paddingHorizontal: cellHorizontalPadding }];
+  const titleHeight = androidPortrait ? Math.ceil(styles.bookTitle.height * fontScale) : styles.bookTitle.height;
+  const renderBookCard = (item: Book) => {
     const pct = Math.round(item.readingProgress * 100);
     const hasCategory = item.categoryId !== null;
     return (
-      <View style={[styles.bookCell, { width: cellWidth, paddingHorizontal: cellHorizontalPadding }]}>
+      <View key={item.id} style={cellStyle}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={item.status === 'missing' ? `${item.title} · Archivo no encontrado` : `Abrir ${item.title}`}
@@ -510,7 +617,7 @@ export default function LibraryScreen() {
           <BookCover book={item} favorite={item.isFavorite} />
 
           {/* Title – max 2 lines */}
-          <ThemedText numberOfLines={2} ellipsizeMode="tail" style={[styles.bookTitle, androidPortrait && { height: Math.ceil(32 * fontScale) }]}>{item.title.replace(/\.pdf$/i, '')}</ThemedText>
+          <ThemedText numberOfLines={2} ellipsizeMode="tail" style={[styles.bookTitle, { height: titleHeight }]}>{item.title.replace(/\.pdf$/i, '')}</ThemedText>
 
           {/* Author slot */}
           {item.author ? (
@@ -580,29 +687,7 @@ export default function LibraryScreen() {
   // ─── Hero header ─────────────────────────────────────────────────────────────
   const heroSection = (
     <View style={styles.heroContainer}>
-      <View pointerEvents="none" style={[styles.heroArtworkWrap, !isWide && styles.heroArtworkWrapCompact]}>
-        <View style={styles.heroArtworkFrame}>
-          <Image
-            source={HERO_IMAGE}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            contentPosition={{ right: 0, top: '35%' }}
-            accessible={false}
-          />
-          <LinearGradient
-            colors={[theme.background, `${theme.background}90`, `${theme.background}00`, `${theme.background}00`, theme.background]}
-            locations={isWide ? [0, 0.18, 0.42, 0.9, 1] : [0, 0.38, 0.72, 0.94, 1]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={StyleSheet.absoluteFill}
-          />
-          <LinearGradient
-            colors={[theme.background, `${theme.background}00`, `${theme.background}00`, theme.background]}
-            locations={[0, 0.13, 0.82, 1]}
-            style={StyleSheet.absoluteFill}
-          />
-        </View>
-      </View>
+      <LibraryHeroArtwork source={artwork.hero} isWide={isWide} background={theme.background} />
 
       <View style={[styles.heroCopy, !isWide && styles.heroCopyCompact]}>
         <ThemedText type="title" accessibilityRole="header" style={[!isWide && Typography.title, compactPortrait && styles.phoneTitle]}>Biblioteca</ThemedText>
@@ -611,13 +696,15 @@ export default function LibraryScreen() {
             <ThemedText type="small" themeColor="textSecondary">
               {books.length} {books.length === 1 ? 'libro guardado' : 'libros guardados'}
             </ThemedText>
-          ) : null}
+          ) : (
+            <ThemedText type="small" themeColor="textSecondary" accessible={false} style={{ opacity: 0 }}> </ThemedText>
+          )}
           <Button
             title="Importar PDF"
             size="small"
             loading={importing}
             onPress={() => void handleImport()}
-            icon={<SymbolView name={{ ios: 'plus', android: 'add', web: 'add' }} size={18} tintColor={theme.textOnAccent} />}
+            icon={<StableSymbol name={PLUS_ICON} size={18} tintColor={theme.textOnAccent} />}
           />
         </View>
       </View>
@@ -625,14 +712,15 @@ export default function LibraryScreen() {
   );
 
   // ─── Controls (search + filters + sort) ─────────────────────────────────────
-  const sortButton = books.length > 0 ? (
+  const sortButton = loading || books.length > 0 ? (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Cambiar orden de los libros · ${sortLabel}`}
-        style={[styles.sortControl, compactPortrait && styles.phoneFilter, { borderColor: theme.border }]}
+        disabled={books.length === 0}
+        style={[styles.sortControl, compactPortrait && styles.phoneFilter, { borderColor: theme.border, opacity: books.length === 0 ? 0.5 : 1 }]}
         onPress={cycleSort}
       >
-        <SymbolView name={{ ios: 'arrow.up.arrow.down', android: 'sort', web: 'sort' }} size={14} tintColor={theme.accentLavender} />
+        <StableSymbol name={SORT_ICON} size={14} tintColor={theme.accentLavender} />
         <ThemedText type="small" themeColor="textSecondary" style={[styles.categoryLabel, compactPortrait && styles.phoneLabel]}>{sortLabel}</ThemedText>
       </Pressable>
   ) : null;
@@ -643,19 +731,19 @@ export default function LibraryScreen() {
       style={[styles.pill, styles.categoryPill, compactPortrait && styles.phoneChip, {
         borderColor: theme.borderEmphasized, opacity: savingShelves.size || Object.keys(shelfDrafts).length ? .5 : 1,
       }]}>
-      <SymbolView name={{ ios: 'square.grid.2x2', android: 'widgets', web: 'widgets' }}
+      <StableSymbol name={WIDGET_ICON}
         size={16} tintColor={theme.accentLavender} accessible={false} />
       <ThemedText type="smallBold" themeColor="accentLavender">Widget</ThemedText>
     </Pressable>
   ) : null;
 
-  const controls = viewPreferences && (!loading || books.length > 0) ? (
+  const controls = (
     <View style={styles.controlsBlock}>
       {/* Search */}
-      {books.length > 0 ? (
+      {loading || books.length > 0 ? (
         <View style={styles.searchRow}>
           <View style={[styles.searchWrap, styles.searchField, { backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]}>
-            <SymbolView name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }} size={17} tintColor={theme.textMuted} />
+            <StableSymbol name={SEARCH_ICON} size={17} tintColor={theme.textMuted} />
             <TextInput
               value={query}
               onChangeText={setQuery}
@@ -670,7 +758,7 @@ export default function LibraryScreen() {
                 accessibilityLabel="Limpiar búsqueda"
                 variant="subtle"
                 onPress={() => setQuery('')}
-                icon={<SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={16} tintColor={theme.textSecondary} />}
+                icon={<StableSymbol name={CLOSE_ICON} size={16} tintColor={theme.textSecondary} />}
               />
             ) : null}
           </View>
@@ -680,7 +768,7 @@ export default function LibraryScreen() {
             accessibilityState={{ checked: favoritesOnly }}
             onPress={() => setFilter(current => current === 'favorites' ? 'all' : 'favorites')}
             style={({ pressed }) => [styles.favoriteFilter, pressed && styles.favoritePressed]}>
-            <FavoriteFlame lit={favoritesOnly} />
+            <FavoriteFlame lit={favoritesOnly} source={artwork.favoriteFlame} />
           </Pressable>
         </View>
       ) : null}
@@ -694,7 +782,7 @@ export default function LibraryScreen() {
             onPress={() => setCategoryPicker({ book: null })}
             style={[
               styles.pill,
-              styles.categoryPill, compactPortrait && books.length > 0 && styles.phoneFilter,
+              styles.categoryPill, compactPortrait && (loading || books.length > 0) && styles.phoneFilter,
               {
                 borderColor: categoryFilter ? theme.borderEmphasized : theme.border,
                 backgroundColor: categoryFilter ? theme.surfaceSelected : 'transparent',
@@ -722,7 +810,7 @@ export default function LibraryScreen() {
                   onPress={() => { setStateMenu(null); changeViewPreferences({ viewMode: mode }); }}
                   style={[styles.viewMode, compactPortrait && styles.phoneMode, selected && { backgroundColor: theme.surfaceSelected }]}
                 >
-                  <SymbolView name={icon} size={15} tintColor={selected ? theme.accentLavender : theme.textSecondary} accessible={false} />
+                  <StableSymbol name={icon} size={15} tintColor={selected ? theme.accentLavender : theme.textSecondary} accessible={false} />
                   <ThemedText type={selected ? 'smallBold' : 'small'} themeColor={selected ? 'accentLavender' : 'textSecondary'} style={[styles.categoryLabel, compactPortrait && styles.phoneLabel]}>{label}</ThemedText>
                 </Pressable>
               );
@@ -767,7 +855,7 @@ export default function LibraryScreen() {
                 opacity: savingShelves.size > 0 ? 0.6 : 1,
               }]}
             >
-              <SymbolView name={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
+              <StableSymbol name={SPARKLES_ICON}
                 size={compactPortrait ? 14 : 16} tintColor={theme.accentLavender} accessible={false} />
               <ThemedText type="smallBold" themeColor="accentLavender" numberOfLines={1} adjustsFontSizeToFit
                 style={compactPortrait && [styles.phoneLabel, { flexShrink: 1 }]}>Decorar</ThemedText>
@@ -783,7 +871,7 @@ export default function LibraryScreen() {
         </ThemedText>
       ) : null}
     </View>
-  ) : null;
+  );
 
   const header = (
     <View style={[styles.headerContent, { width: coverSpan, marginLeft: coverInset }]}>
@@ -802,6 +890,9 @@ export default function LibraryScreen() {
       ) : null}
 
       {controls}
+      {shelfError && shelfData && viewMode === 'shelves' && (
+        <Button title="Reintentar actualización de estantes" variant="ghost" onPress={() => void loadShelves()} />
+      )}
     </View>
   );
 
@@ -835,18 +926,49 @@ export default function LibraryScreen() {
     </View>
   ) : <View />;
 
-  const listEmpty = loading || !viewPreferences
-    ? <View style={styles.loading}><ActivityIndicator color={theme.accent} /><ThemedText themeColor="textMuted">Abriendo los estantes…</ThemedText></View>
-    : emptyLibrary || noResults;
+  const waitingForGrid = !!viewPreferences && loading && !visibleBooks.length;
+  const gridSkeleton = viewMode === 'grid' && waitingForGrid ? (
+    <SkeletonGroup label="Cargando libros">
+      {[0, 1].map(row => (
+        <View key={row} style={[styles.row, { flexDirection: 'row', paddingHorizontal: columns > 1 ? gridHorizontalMargin : 0 }]}>
+          {Array.from({ length: columns }, (_, column) => (
+            <View key={column} style={cellStyle}>
+              <View style={styles.bookPressable}>
+                <BookCoverSkeleton />
+                <View style={{ height: titleHeight + styles.bookTitle.marginTop + styles.bookAuthor.lineHeight + styles.progressRow.minHeight +
+                  styles.progressRow.marginTop + styles.bookActions.marginTop + styles.compactIcon.height + styles.bookPressable.gap }} />
+              </View>
+            </View>
+          ))}
+        </View>
+      ))}
+    </SkeletonGroup>
+  ) : null;
+  const listEmpty = gridSkeleton ?? (emptyLibrary || noResults);
 
-  const shelfListEmpty = shelfError ? (
+  const shelfListEmpty = shelfError && !shelfData ? (
     <View style={styles.noResults}>
       <ThemedText themeColor="error" accessibilityRole="alert">No se pudieron cargar los estantes.</ThemedText>
-      <Button title="Reintentar" variant="ghost" onPress={() => setShelfLoadAttempt((value) => value + 1)} />
+      <Button title="Reintentar" variant="ghost" onPress={() => void loadShelves()} />
     </View>
-  ) : !shelfData && !loading ? (
-    <View style={styles.loading}><ActivityIndicator color={theme.accent} /><ThemedText themeColor="textMuted">Abriendo los estantes…</ThemedText></View>
+  ) : !shelfData || loading ? (
+    <View style={{ marginLeft: coverInset, width: coverSpan }}>
+      <ShelfSkeleton compact={!isWide} viewportWidth={coverSpan} />
+    </View>
   ) : listEmpty;
+
+  const listData = useMemo<LibraryListItem[]>(() => {
+    if (viewMode === 'shelves') {
+      return shelves.map((shelf, index) => ({ kind: 'shelf' as const, shelf, index }));
+    }
+    if (!viewPreferences) return [];
+    const rows: LibraryListItem[] = [];
+    for (let i = 0; i < visibleBooks.length; i += columns) {
+      const slice = visibleBooks.slice(i, i + columns);
+      rows.push({ kind: 'grid-row', key: `row:${slice.map((b) => b.id).join(',')}`, books: slice });
+    }
+    return rows;
+  }, [columns, shelves, viewMode, viewPreferences, visibleBooks]);
 
   // ─── Render ──────────────────────────────────────────────────────────────────
   return (
@@ -859,9 +981,11 @@ export default function LibraryScreen() {
         style={styles.cloudLayer}
       >
         <Image
-          source={CLOUD_OVERLAY}
+          source={artwork.clouds}
           contentFit="contain"
           contentPosition="bottom"
+          cachePolicy="memory-disk"
+          transition={0}
           accessible={false}
           style={[StyleSheet.absoluteFill, { opacity: theme === Colors.dark ? (viewMode === 'shelves' ? 0.28 : 0.2) : 0.04 }]}
         />
@@ -872,74 +996,67 @@ export default function LibraryScreen() {
         />
       </View>
       <View ref={libraryFrame} collapsable={false} style={styles.screen} onLayout={() => { setStateMenu(null); setShelfMenu(null); }}>
-      {viewMode === 'shelves' ? (
-        <FlatList
-          key="shelves"
-          data={shelfError ? [] : shelves}
-          keyExtractor={(shelf) => shelf.key}
-          renderItem={({ item, index }) => {
-            const key = item.key;
-            const draft = shelfDrafts[key];
-            const shelfBooks = allShelvesByKey.get(key)?.books ?? item.books;
+      <FlatList
+        data={listData}
+        keyExtractor={(item) => item.kind === 'shelf' ? item.shelf.key : item.key}
+        renderItem={({ item }) => {
+          if (item.kind === 'grid-row') {
             return (
-            <View style={{ marginLeft: coverInset, width: coverSpan }}>
-              <LibraryShelfRow
-                shelf={item}
-                books={shelfBooks}
-                compact={!isWide}
-                viewportWidth={coverSpan}
-                index={index}
-                last={index === shelves.length - 1}
-                cabinetDecorations={cabinetDecorations}
-                layout={draft ?? layoutForShelf(key)}
-                editing={draft ? {
-                  saving: savingShelves.has(key),
-                  onRemoveSection: (section) => editShelf(key, (current) => deleteShelfSection(current, section)),
-                  onSave: () => void persistShelfLayout(key, draft, () => clearShelfDraft(key)),
-                  onCancel: () => clearShelfDraft(key),
-                } : undefined}
-                onOpen={openBook}
-                onEdit={() => editShelf(key, (current) => current)}
-                onMove={(node, drop) => editShelf(key, (current) => moveShelfNode(current, node, drop))}
-                onOptions={(anchor, book) => placeShelfMenu(anchor, book ? 310 : 172, (placement) => {
-                  setShelfMenu(book ? { key, placement, kind: 'book', book } : { key, placement, kind: 'edit' });
-                })}
-                onAddSection={(anchor) => placeShelfMenu(anchor, 270, (placement) => setShelfMenu({ key, placement, kind: 'sections' }))}
-                onDecorationOptions={(id, anchor) => placeShelfMenu(anchor, 172, (placement) => {
-                  setShelfMenu({ key, id, placement, kind: 'decoration' });
-                })}
-              />
-            </View>
+              <View style={[styles.row, styles.gridRow, columns > 1 && { paddingHorizontal: gridHorizontalMargin }]}>
+                {item.books.map((book) => renderBookCard(book))}
+              </View>
             );
-          }}
-          ListHeaderComponent={header}
-          ListEmptyComponent={shelfListEmpty}
-          ListFooterComponent={compactPortrait && shelves.length > 0 && widgetButton ? (
-            <View style={styles.widgetFooter}>{widgetButton}</View>
-          ) : undefined}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          initialNumToRender={4}
-          windowSize={5}
-          keyboardShouldPersistTaps="handled"
-          importantForAccessibility={menuOpen ? 'no-hide-descendants' : 'auto'}
-        />
-      ) : <FlatList
-        data={viewPreferences ? visibleBooks : []}
-        renderItem={renderBook}
-        keyExtractor={(book) => book.id}
-        numColumns={columns}
-        key={columns}
+          }
+          const { shelf, index } = item;
+          const key = shelf.key;
+          const draft = shelfDrafts[key];
+          const shelfBooks = allShelvesByKey.get(key)?.books ?? shelf.books;
+          return (
+            <View style={{ marginLeft: coverInset, width: coverSpan }}>
+              <ShelfReveal compact={!isWide} viewportWidth={coverSpan} first={index === 0}
+                pending={index < 4 ? firstShelfImages : undefined}>
+                <LibraryShelfRow
+                  shelf={shelf}
+                  books={shelfBooks}
+                  compact={!isWide}
+                  viewportWidth={coverSpan}
+                  index={index}
+                  last={index === shelves.length - 1}
+                  cabinetDecorations={cabinetDecorations}
+                  layout={draft ?? layoutForShelf(key)}
+                  editing={draft ? {
+                    saving: savingShelves.has(key),
+                    onRemoveSection: (section) => editShelf(key, (current) => deleteShelfSection(current, section)),
+                    onSave: () => void persistShelfLayout(key, draft, () => clearShelfDraft(key)),
+                    onCancel: () => clearShelfDraft(key),
+                  } : undefined}
+                  onOpen={openBook}
+                  onEdit={() => editShelf(key, (current) => current)}
+                  onMove={(node, drop) => editShelf(key, (current) => moveShelfNode(current, node, drop))}
+                  onOptions={(anchor, book) => placeShelfMenu(anchor, book ? 310 : 172, (placement) => {
+                    setShelfMenu(book ? { key, placement, kind: 'book', book } : { key, placement, kind: 'edit' });
+                  })}
+                  onAddSection={(anchor) => placeShelfMenu(anchor, 270, (placement) => setShelfMenu({ key, placement, kind: 'sections' }))}
+                  onDecorationOptions={(id, anchor) => placeShelfMenu(anchor, 172, (placement) => {
+                    setShelfMenu({ key, id, placement, kind: 'decoration' });
+                  })}
+                />
+              </ShelfReveal>
+            </View>
+          );
+        }}
         ListHeaderComponent={header}
-        ListEmptyComponent={listEmpty}
+        ListEmptyComponent={viewMode === 'shelves' ? shelfListEmpty : listEmpty}
+        ListFooterComponent={viewMode === 'shelves' && compactPortrait && shelves.length > 0 && widgetButton ? (
+          <View style={styles.widgetFooter}>{widgetButton}</View>
+        ) : undefined}
         contentContainerStyle={styles.listContent}
-        columnWrapperStyle={columns > 1 ? [styles.row, { paddingHorizontal: gridHorizontalMargin }] : undefined}
         showsVerticalScrollIndicator={false}
-        initialNumToRender={12}
-        windowSize={7}
+        initialNumToRender={viewMode === 'shelves' ? 4 : 5}
+        windowSize={viewMode === 'shelves' ? 5 : 7}
         keyboardShouldPersistTaps="handled"
         importantForAccessibility={menuOpen ? 'no-hide-descendants' : 'auto'}
-      />}
+      />
 
       {/* Undo dock */}
       {pendingRemoval ? (
@@ -1038,6 +1155,7 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.five,
   },
   row: { justifyContent: 'flex-start' },
+  gridRow: { flexDirection: 'row' },
   headerContent: {
     gap: Spacing.two,
     paddingBottom: Spacing.three,
@@ -1214,7 +1332,6 @@ const styles = StyleSheet.create({
   emptyCopy: { textAlign: 'center', maxWidth: 420 },
 
   // ── Loading / no results ──
-  loading: { minHeight: 180, alignItems: 'center', justifyContent: 'center', gap: Spacing.three, paddingHorizontal: CONTENT_PADDING },
   noResults: { minHeight: 200, alignItems: 'center', justifyContent: 'center', gap: Spacing.two, paddingHorizontal: CONTENT_PADDING },
   // ── Undo dock ──
   undoDock: { position: 'absolute', left: Layout.phoneHorizontalMargin, right: Layout.phoneHorizontalMargin, bottom: Spacing.three, alignItems: 'center' },

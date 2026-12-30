@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import { localDateKey, shiftDateKey } from '@/features/profile/reading-streak';
+import { localDateKey } from '@/features/profile/reading-streak';
 import {
   cabinetDecorationIds, shelfDecorationIds, type CabinetDecorationId, type ShelfDecorationId, type ShelfDecorations,
   type ShelfGrouping, type ShelfItemKey, type ShelfKey, type ShelfOrders, type ShelfPresentation,
@@ -220,6 +220,35 @@ async function database() {
       await db.execAsync('CREATE UNIQUE INDEX IF NOT EXISTS books_content_hash_idx ON books(content_hash) WHERE content_hash IS NOT NULL');
       await db.execAsync(`
         CREATE INDEX IF NOT EXISTS books_category_idx ON books(category_id);
+        CREATE TABLE IF NOT EXISTS reading_goals (
+          id INTEGER PRIMARY KEY CHECK(id = 1),
+          unit TEXT NOT NULL CHECK(unit IN ('minutes', 'pages')),
+          minutes INTEGER NOT NULL CHECK(minutes BETWEEN 1 AND 1440),
+          pages INTEGER NOT NULL CHECK(pages > 0),
+          books INTEGER NOT NULL CHECK(books > 0)
+        );
+        INSERT OR IGNORE INTO reading_goals VALUES(1, 'minutes', 20, 10, 12);
+        CREATE TABLE IF NOT EXISTS reading_finishes (
+          book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+          finished_on TEXT NOT NULL,
+          PRIMARY KEY(book_id, finished_on)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS one_finish_per_year
+          ON reading_finishes(book_id, substr(finished_on, 1, 4));
+        CREATE TRIGGER IF NOT EXISTS record_book_finish
+        AFTER UPDATE OF reading_state_override, current_page, total_pages ON books
+        WHEN COALESCE(NEW.reading_state_override = 'finished', NEW.current_page >= NEW.total_pages, 0)
+          AND NOT COALESCE(OLD.reading_state_override = 'finished', OLD.current_page >= OLD.total_pages, 0)
+        BEGIN
+          INSERT OR IGNORE INTO reading_finishes VALUES(NEW.id, date(NEW.updated_at, 'localtime'));
+        END;
+        CREATE TRIGGER IF NOT EXISTS undo_manual_finish
+        AFTER UPDATE OF reading_state_override ON books
+        WHEN NEW.reading_state_override IN ('pending', 'reading')
+        BEGIN
+          DELETE FROM reading_finishes WHERE book_id = NEW.id
+            AND substr(finished_on, 1, 4) = strftime('%Y', NEW.updated_at, 'localtime');
+        END;
         CREATE TABLE IF NOT EXISTS book_reading_sessions (
           id TEXT PRIMARY KEY NOT NULL,
           book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
@@ -255,6 +284,18 @@ async function database() {
           UPDATE duel_days SET seconds = seconds + NEW.seconds - OLD.seconds WHERE date = NEW.session_date;
         END;
       `);
+      // Older catalogs have no finish timestamp. Only use a recorded visit to the last page.
+      const migrated = await db.getFirstAsync("SELECT 1 FROM schema_migrations WHERE migration_id = 'reading_finishes_v1'");
+      if (!migrated) {
+        const visits = await db.getFirstAsync("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reading_page_visits'");
+        if (visits) {
+          await db.execAsync(`INSERT OR IGNORE INTO reading_finishes(book_id, finished_on)
+            SELECT b.id, v.activity_date FROM books b JOIN reading_page_visits v ON v.book_id = b.id
+            WHERE v.page = b.total_pages
+              AND COALESCE(b.reading_state_override = 'finished', b.current_page >= b.total_pages, 0)`);
+        }
+        await db.runAsync("INSERT OR IGNORE INTO schema_migrations VALUES ('reading_finishes_v1', ?)", new Date().toISOString());
+      }
       return db;
     })().catch((error) => {
       databasePromise = undefined;
@@ -319,6 +360,12 @@ export async function getBookCategories(): Promise<BookCategory[]> {
   return categories.sort((a, b) => a.name.localeCompare(b.name, 'es'));
 }
 
+let cachedViewPreferences: LibraryViewPreferences | null = null;
+
+export function getCachedLibraryViewPreferences(): LibraryViewPreferences | null {
+  return cachedViewPreferences;
+}
+
 export async function getLibraryViewPreferences(): Promise<LibraryViewPreferences> {
   await libraryViewWrite;
   const db = await database();
@@ -326,7 +373,10 @@ export async function getLibraryViewPreferences(): Promise<LibraryViewPreference
     `SELECT view_mode AS viewMode, shelf_grouping AS shelfGrouping, cabinet_decorations_json AS cabinetDecorationsJson
      FROM library_view_preferences WHERE id = 1`,
   );
-  if (!preferences) return DEFAULT_LIBRARY_VIEW_PREFERENCES;
+  if (!preferences) {
+    cachedViewPreferences = DEFAULT_LIBRARY_VIEW_PREFERENCES;
+    return DEFAULT_LIBRARY_VIEW_PREFERENCES;
+  }
   const { viewMode, shelfGrouping, cabinetDecorationsJson } = preferences;
   let cabinetDecorations: CabinetDecorationId[] = [];
   try {
@@ -335,10 +385,18 @@ export async function getLibraryViewPreferences(): Promise<LibraryViewPreference
   } catch {
     // Keep the saved view when the cabinet decorations are unreadable.
   }
-  return { viewMode, shelfGrouping, cabinetDecorations };
+  const resolved = { viewMode, shelfGrouping, cabinetDecorations };
+  cachedViewPreferences = resolved;
+  return resolved;
 }
 
 export function saveLibraryViewPreferences({ viewMode, shelfGrouping, cabinetDecorations }: Partial<LibraryViewPreferences>): Promise<void> {
+  cachedViewPreferences = {
+    ...(cachedViewPreferences ?? DEFAULT_LIBRARY_VIEW_PREFERENCES),
+    ...(viewMode !== undefined ? { viewMode } : {}),
+    ...(shelfGrouping !== undefined ? { shelfGrouping } : {}),
+    ...(cabinetDecorations !== undefined ? { cabinetDecorations } : {}),
+  };
   const write = libraryViewWrite.then(async () => {
     const db = await database();
     await db.runAsync(
@@ -530,23 +588,21 @@ export async function updateLastOpenedAt(id: string, date = new Date().toISOStri
 export async function saveBookReadingSession(bookId: string, id: string, startedAt: number, seconds: number): Promise<void> {
   if (seconds <= 0) return;
   const db = await database();
-  await db.runAsync(
-    `INSERT INTO book_reading_sessions (id, book_id, session_date, started_at, seconds)
-     VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET seconds = excluded.seconds
-     WHERE excluded.seconds > book_reading_sessions.seconds`,
-    id, bookId, localDateKey(new Date(startedAt)), startedAt, seconds,
-  );
-}
-
-export async function getWeeklyReadingMinutes() {
-  const db = await database();
-  const now = new Date();
-  const today = localDateKey(now);
-  const monday = shiftDateKey(today, -((now.getDay() + 6) % 7));
-  const row = await db.getFirstAsync<{ seconds: number }>(
-    'SELECT COALESCE(SUM(seconds), 0) AS seconds FROM duel_days WHERE date BETWEEN ? AND ?', monday, today,
-  );
-  return Math.floor((row?.seconds ?? 0) / 60);
+  // Repeated checkpoints must update the same segment, even across local midnight.
+  let start = startedAt;
+  while (seconds > 0) {
+    const date = new Date(start);
+    const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
+    const duration = Math.min(seconds, Math.ceil((midnight - start) / 1000));
+    await db.runAsync(
+      `INSERT INTO book_reading_sessions (id, book_id, session_date, started_at, seconds)
+       VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET seconds = excluded.seconds
+       WHERE excluded.seconds > book_reading_sessions.seconds`,
+      start === startedAt ? id : id + ':' + start, bookId, localDateKey(date), start, duration,
+    );
+    seconds -= duration;
+    start = midnight;
+  }
 }
 
 export async function getBookReadingTimeByDay(bookId: string): Promise<BookReadingTimeDay[]> {

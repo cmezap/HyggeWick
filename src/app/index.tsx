@@ -1,19 +1,24 @@
-import { Link, useFocusEffect, usePathname } from 'expo-router';
+import { Link, usePathname } from 'expo-router';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useContext, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
 import { useAppViewport } from '@/components/app-viewport';
 
 import { LaunchReady } from '@/components/launch-scene';
-import { BookCover } from '@/components/book-cover';
-import { HomeReadingWeek, ReadingSky } from '@/components/home-reading-week';
+import { BookCover, BookCoverSkeleton } from '@/components/book-cover';
+import { HomeReadingWeek } from '@/components/home-reading-week';
+import { ReadingSky } from '@/components/reading-card';
+import { ReadingGoalsCard } from '@/components/reading-goals';
+import { SkeletonGroup } from '@/components/ui/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { Button, IconButton, ProgressBar } from '@/components/ui';
 import { SurfaceScheme } from '@/hooks/use-theme';
+import { useReadingRefresh } from '@/hooks/use-reading-refresh';
 import { getLibraryBooks } from '@/features/library/document-storage';
-import { getWeeklyReadingMinutes, type Book } from '@/features/library/book-repository';
+import type { Book } from '@/features/library/book-repository';
+import { getGoalProgress, type GoalProgress } from '@/features/profile/reading-goals';
 import { openBook } from '@/features/library/open-book';
 import { pickPdf } from '@/features/library/pick-pdf';
 import { getLatestAvailableFragment } from '@/features/library/fragment-repository';
@@ -24,7 +29,6 @@ import { getLibraryGridLayout } from '@/theme/layout';
 
 const heroArtwork = require('../../assets/images/hyggewick-home-hero.webp');
 const heroWave = require('../../assets/images/hyggewick-hero-wave.png');
-const heroMagicLights = require('../../assets/images/hero-magic-lights.png');
 const emptySuggestionArtwork = require('../../assets/images/hyggewick-looking-empty.png');
 const emptyMemoryArtwork = require('../../assets/images/hyggewick-empty-memory.png');
 const resumeOffset = Spacing.three + Spacing.one;
@@ -85,7 +89,7 @@ export default function HomeScreen() {
   const [loadError, setLoadError] = useState(false);
   const [openNotice, setOpenNotice] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
-  const [weeklyMinutes, setWeeklyMinutes] = useState<number | null>(null);
+  const [goals, setGoals] = useState<GoalProgress | null>(null);
   const [readingActivity, setReadingActivity] = useState<ReadingActivitySummary | null>(null);
   const [memory, setMemory] = useState<ReadingMemory | null>(null);
   const [memoryReady, setMemoryReady] = useState(false);
@@ -106,13 +110,13 @@ export default function HomeScreen() {
       if (id === refreshId.current) setLoading(false);
     }
 
-    const [activity, minutes] = await Promise.all([
+    const [activity, progress] = await Promise.all([
       getReadingActivitySummary().catch(() => null),
-      getWeeklyReadingMinutes().catch(() => null),
+      getGoalProgress().catch(() => null),
     ]);
     if (id !== refreshId.current) return;
     setReadingActivity(activity);
-    setWeeklyMinutes(minutes);
+    setGoals(progress);
 
     // These repositories can initialize tables on first use in an existing library.
     const fragment = await getLatestAvailableFragment().catch(() => undefined);
@@ -125,7 +129,7 @@ export default function HomeScreen() {
       setMemory(note ? { bookId: note.bookId, excerpt: note.content, page: note.page, quote: false } : null);
     }
   }, []);
-  useFocusEffect(useCallback(() => {
+  useReadingRefresh(useCallback(() => {
     void loadBooks().finally(markHomeReady);
   }, [loadBooks, markHomeReady]));
 
@@ -138,10 +142,12 @@ export default function HomeScreen() {
     ?? pending.find((book) => !shelf.includes(book))
     ?? pending[0];
   const memoryBook = memory && recent.find((book) => book.id === memory.bookId);
+  const loadingBooks = loading && !books.length && !loadError;
   const showMemory = Boolean(memoryBook) || (memoryReady && !loadError);
-  const showWeek = readingActivity != null && !loadError && books.length > 0;
+  const showWeek = readingActivity !== null && !loadError;
   const sideBySide = availableWidth / fontScale >= 730 && !compactPortrait;
-  const pairedShelf = sideBySide && showWeek && shelf.length > 0 && (!androidPortrait || availableWidth >= 900);
+  const showShelf = loadingBooks || shelf.length > 0;
+  const pairedShelf = sideBySide && showWeek && showShelf && (!androidPortrait || availableWidth >= 900);
   const shelfWidth = Math.max(1, pairedShelf ? (contentWidth - Spacing.four) * shelfShare : contentWidth);
   const booksPerPage = sideBySide ? 4 : Math.max(1, Math.min(4, Math.floor(
     (shelfWidth + Spacing.three) / Math.max(1, preferredShelfCardWidth + Spacing.three),
@@ -160,6 +166,8 @@ export default function HomeScreen() {
   const editorialColumnWidth = (contentWidth - Spacing.four) / 2;
   const suggestionPanelWidth = pairedEditorial ? editorialColumnWidth : contentWidth;
   const suggestionCoverWidth = Math.min(shelfCardWidth, Math.max(1, suggestionPanelWidth - inset * 2 - Spacing.three - (compactPortrait ? 144 : 116)));
+  const coverWidth = compactPortrait ? 82 : suggestionCoverWidth;
+  const suggestionCover = [styles.suggestionCover, { width: coverWidth, height: coverWidth * 1.5 }];
   const panelStyle = compactPortrait && styles.phonePanel;
   const emptyTitleStyle = [styles.emptyTitle, compactPortrait && styles.phoneEmptyTitle];
   const editorialStyle = [styles.editorialText, compactPortrait && styles.phoneEditorial];
@@ -195,7 +203,7 @@ export default function HomeScreen() {
       <ReadingPanel style={[styles.suggestionPanel, suggestion ? panelStyle : compactPortrait && styles.emptyPhonePanel]}>
         {suggestion ? (
           <View style={[styles.recommendation, compactPortrait && styles.phoneRecommendation]}>
-            <BookCover book={suggestion} style={[styles.suggestionCover, { width: compactPortrait ? 82 : suggestionCoverWidth, height: (compactPortrait ? 82 : suggestionCoverWidth) * 1.5 }]} />
+            <BookCover book={suggestion} style={suggestionCover} />
             <View style={[styles.readingCopy, styles.suggestionCopy, compactPortrait && { paddingVertical: 4 }]}>
               <ThemedText style={editorialStyle} numberOfLines={2}>{suggestion.title.replace(/\.pdf$/i, '')}</ThemedText>
               {suggestion.author ? <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>{suggestion.author}</ThemedText> : null}
@@ -365,8 +373,6 @@ export default function HomeScreen() {
               style={[StyleSheet.absoluteFill, styles.heroWaveEdge]} accessible={false} />
             <Image source={heroWave} contentFit="fill" tintColor={paper.background}
               style={StyleSheet.absoluteFill} accessible={false} />
-            <Image source={heroMagicLights} contentFit="contain"
-              style={[styles.heroMagicLights, wide && styles.heroMagicLightsWide]} accessible={false} />
           </View>
           <View style={[styles.heroContent, compactPortrait && { paddingHorizontal: inset, paddingTop: inset, paddingBottom: Spacing.five }]}>
             <View style={[
@@ -397,7 +403,11 @@ export default function HomeScreen() {
                   </View>
                 ) : (
                   <View style={[styles.resume, androidPortrait && styles.resumePortrait]}>
-                    <BookCover book={current} style={[styles.currentCover, sideBySide && styles.currentCoverWide]} />
+                    <BookCover book={current} style={[
+                      styles.currentCover,
+                      sideBySide && styles.currentCoverWide,
+                      !phone && width >= 600 && (sideBySide ? styles.currentCoverTabletWide : styles.currentCoverTablet),
+                    ]} />
                     <View style={[styles.readingCopy, styles.currentCopy]}>
                       <ThemedText type="small" themeColor="textSecondary">Continúa leyendo</ThemedText>
                       <ThemedText accessibilityRole="header" style={styles.currentTitle} numberOfLines={2}>
@@ -432,7 +442,6 @@ export default function HomeScreen() {
 
       <SurfaceScheme.Provider value="light">
         <View style={[styles.content, compactPortrait && { padding: inset, gap: Spacing.four }]}>
-          {loading && !books.length ? <ActivityIndicator color={paper.accent} accessibilityLabel="Cargando libros" /> : null}
           {loadError ? (
             <View style={styles.section}>
               <ThemedText accessibilityRole="alert" themeColor="error">No se pudo actualizar la colección.</ThemedText>
@@ -440,9 +449,9 @@ export default function HomeScreen() {
             </View>
           ) : null}
           {openNotice ? <ThemedText accessibilityRole="alert" themeColor="error">{openNotice}</ThemedText> : null}
-          {shelf.length || showWeek ? (
+          {showShelf || showWeek ? (
             <View style={[styles.shelfRow, pairedShelf && styles.shelfRowWide]}>
-              {shelf.length ? (
+              {showShelf ? (
                 <View style={[styles.section, pairedShelf && styles.shelfColumn]}>
                   <View style={styles.heading}>
                     <ThemedText accessibilityRole="header" type="subtitle" style={compactPortrait && styles.phoneHeading}>Libros recientes</ThemedText>
@@ -465,7 +474,15 @@ export default function HomeScreen() {
                       </Link>
                     </View>
                   </View>
-                  {compactPortrait ? (
+                  {loadingBooks ? (
+                    <SkeletonGroup label="Cargando libros recientes" style={[styles.shelf, { overflow: 'hidden' }]}>
+                      {Array.from({ length: compactPortrait ? 4 : booksPerPage }, (_, index) => (
+                        <View key={index} style={[styles.shelfItem, { width: compactPortrait ? preferredShelfCardWidth : shelfCardWidth }]}>
+                          <BookCoverSkeleton />
+                        </View>
+                      ))}
+                    </SkeletonGroup>
+                  ) : compactPortrait ? (
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf}>
                       {shelf.map((book) => (
                         <Pressable key={book.id} accessibilityRole="button" accessibilityLabel={`Abrir ${book.title}`}
@@ -502,8 +519,9 @@ export default function HomeScreen() {
                 </View>
               ) : null}
               {showWeek ? (
-                <View style={pairedShelf && styles.weekColumn}>
-                  <HomeReadingWeek phone={phone} activeDays={readingActivity.activeDays} currentStreak={readingActivity.currentStreak} weeklyMinutes={weeklyMinutes} />
+                <View style={[styles.section, pairedShelf && styles.weekColumn]}>
+                  <HomeReadingWeek phone={phone} activeDays={readingActivity.activeDays} currentStreak={readingActivity.currentStreak} weeklyMinutes={goals?.weeklyMinutes ?? null} />
+                  {goals && <ReadingGoalsCard goals={goals} pagesToday={readingActivity.pagesToday} />}
                 </View>
               ) : null}
             </View>
@@ -553,8 +571,6 @@ const styles = StyleSheet.create({
   heroWaveWide: { height: 50 },
   heroWaveShadow: { opacity: 0.28, transform: [{ translateX: -5 }, { translateY: -10 }, { scaleX: 1.05 }] },
   heroWaveEdge: { opacity: 0.4, transform: [{ translateX: 4 }, { translateY: -5 }, { scaleX: 1.04 }] },
-  heroMagicLights: { position: 'absolute', right: 8, bottom: -8, width: '78%', maxWidth: 480, aspectRatio: 2172 / 370, opacity: 0.7 },
-  heroMagicLightsWide: { right: '3%', bottom: -24, width: '64%', maxWidth: 760 },
   heroContent: { width: '100%', maxWidth: homeMaxWidth, alignSelf: 'center', padding: Spacing.four },
   heroCopy: { gap: Spacing.four, width: '57%' },
   heroCopyPhoneEmpty: { width: '100%', alignItems: 'center', gap: Spacing.two, paddingTop: 112 },
@@ -628,6 +644,8 @@ const styles = StyleSheet.create({
   },
   currentCover: { width: 88 },
   currentCoverWide: { width: 108 },
+  currentCoverTablet: { width: 106 },
+  currentCoverTabletWide: { width: 130 },
   readingCopy: { flex: 1, minWidth: 0, gap: Spacing.one },
   currentCopy: { gap: Spacing.one },
   currentTitle: { ...Typography.literary, ...Typography.subtitle },

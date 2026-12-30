@@ -18,6 +18,7 @@ export type ReaderProfile = {
 export type ReadingActivitySummary = {
   activeDays: string[];
   pagesRead: number;
+  pagesToday: number;
   currentStreak: number;
   bestStreak: number;
   bestStreakDate: string | null;
@@ -56,6 +57,10 @@ async function database() {
         'INSERT OR IGNORE INTO reader_profile (profile_id, name, tagline, updated_at) VALUES (1, ?, ?, ?)',
         '', '', new Date().toISOString(),
       );
+      const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(reading_page_visits)');
+      if (!columns.some(column => column.name === 'last_visit_date')) {
+        await db.execAsync('ALTER TABLE reading_page_visits ADD COLUMN last_visit_date TEXT');
+      }
       return db;
     })().catch((error) => {
       databasePromise = undefined;
@@ -124,7 +129,10 @@ export function recordReadingActivity(bookId: string, pages: readonly number[]):
     await db.withTransactionAsync(async () => {
       await db.runAsync('INSERT OR IGNORE INTO reading_activity_days (activity_date, first_seen_at) VALUES (?, ?)', day, new Date().toISOString());
       for (const page of validPages) {
-        await db.runAsync('INSERT OR IGNORE INTO reading_page_visits (book_id, page, activity_date) VALUES (?, ?, ?)', bookId, page, day);
+        await db.runAsync(
+          `INSERT INTO reading_page_visits (book_id, page, activity_date, last_visit_date) VALUES (?, ?, ?, ?)
+           ON CONFLICT(book_id, page) DO UPDATE SET last_visit_date = excluded.last_visit_date
+           WHERE last_visit_date IS NOT excluded.last_visit_date`, bookId, page, day, day);
       }
       const dayRows = await db.getAllAsync<{ activity_date: string }>('SELECT activity_date FROM reading_activity_days ORDER BY activity_date');
       const dates = dayRows.map((row) => row.activity_date);
@@ -143,10 +151,14 @@ export function recordReadingActivity(bookId: string, pages: readonly number[]):
 }
 
 export async function getReadingActivitySummary(): Promise<ReadingActivitySummary> {
+  await readingActivityQueue;
   const db = await database();
+  const today = localDateKey();
   const [dayRows, countRow, profileRow] = await Promise.all([
     db.getAllAsync<{ activity_date: string }>('SELECT activity_date FROM reading_activity_days ORDER BY activity_date DESC LIMIT 3660'),
-    db.getFirstAsync<{ pages_read: number }>('SELECT COUNT(*) AS pages_read FROM reading_page_visits'),
+    db.getFirstAsync<{ pages_read: number; pages_today: number }>(
+      `SELECT COUNT(*) AS pages_read, COUNT(CASE WHEN COALESCE(last_visit_date, activity_date) = ? THEN 1 END) AS pages_today
+       FROM reading_page_visits`, today),
     db.getFirstAsync<Record<string, unknown>>('SELECT * FROM reader_profile WHERE profile_id = 1'),
   ]);
   const activeDays = dayRows.map((row) => row.activity_date);
@@ -154,7 +166,8 @@ export async function getReadingActivitySummary(): Promise<ReadingActivitySummar
   return {
     activeDays,
     pagesRead: Number(countRow?.pages_read ?? 0),
-    currentStreak: calculateCurrentStreak(activeDays),
+    pagesToday: Number(countRow?.pages_today ?? 0),
+    currentStreak: calculateCurrentStreak(activeDays, today),
     bestStreak: profile.bestStreak,
     bestStreakDate: profile.bestStreakDate,
   };

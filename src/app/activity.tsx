@@ -1,19 +1,21 @@
 import { LibrarySummary } from '@/features/duel/library-summary';
-import { Adventure } from '@/features/duel/adventure';
+import { Adventure, AdventureLoading } from '@/features/duel/adventure';
 import { loadProgress, type Progress } from '@/features/duel/repository';
 import { useAppViewport } from '@/components/app-viewport';
-import { useFocusEffect, usePathname, useRouter, type Href } from 'expo-router';
+import { useLocalSearchParams, usePathname, useRouter, type Href } from 'expo-router';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
+import { ReadingGoalsCard, ReadingGoalsEditor } from '@/components/reading-goals';
 import { BookCover } from '@/components/book-cover';
 import { ThemedView } from '@/components/themed-view';
 import { Button, ProgressBar, Surface } from '@/components/ui';
 import { useTheme } from '@/hooks/use-theme';
+import { useReadingRefresh } from '@/hooks/use-reading-refresh';
 import { getLibraryBooks } from '@/features/library/document-storage';
 import { formatReadingTime, getAllBooks, summarizeReadingProgress, type Book } from '@/features/library/book-repository';
 import { openBook as openLibraryBook } from '@/features/library/open-book';
@@ -26,6 +28,8 @@ function formatNumber(value: number) {
 export default function ActivityScreen() {
   const theme = useTheme();
   const router = useRouter();
+  const { goals } = useLocalSearchParams<{ goals?: string }>();
+  const closeGoals = () => router.setParams({ goals: undefined });
   const pathname = usePathname();
   const { tabContentWidth: width, compactPortrait } = useAppViewport();
   const wide = width >= Layout.tabletBreakpoint;
@@ -48,7 +52,7 @@ export default function ActivityScreen() {
     }
   }, []);
 
-  useFocusEffect(useCallback(() => { void loadBooks(); }, [loadBooks]));
+  useReadingRefresh(loadBooks);
 
   const overview = summarizeReadingProgress(books);
   const inProgress = books.filter((book) => book.readingState === 'reading');
@@ -64,10 +68,7 @@ export default function ActivityScreen() {
   return <ThemedView style={styles.screen}>
     <ScrollView contentContainerStyle={[styles.scrollContent, compactPortrait && { paddingHorizontal: Spacing.three }]} showsVerticalScrollIndicator={false}>
       <View style={styles.content}>
-        {loading ? <Surface variant="subtle" style={styles.loadingCard}>
-          <ActivityIndicator color={theme.accent} />
-          <ThemedText themeColor="textMuted">Contando páginas y lecturas…</ThemedText>
-        </Surface> : error || !data ? <Surface variant="subtle" style={styles.messageCard}>
+        {loading && !data ? <AdventureLoading wide={wide} /> : error || !data ? <Surface variant="subtle" style={styles.messageCard}>
           <ThemedText themeColor="error" accessibilityRole="alert">No pudimos cargar tu progreso.</ThemedText>
           <Button title="Volver a intentar" size="small" variant="ghost" onPress={() => void loadBooks()} />
         </Surface> : <>
@@ -77,6 +78,12 @@ export default function ActivityScreen() {
             else router.push('/library' as Href);
           }} />
 
+          <ReadingGoalsCard goals={data.goals} pagesToday={data.activity.pagesToday}
+            onEdit={() => router.setParams({ goals: 'edit' })} />
+          {goals === 'edit' && <ReadingGoalsEditor goals={data.goals} onClose={closeGoals} onSave={values => {
+            setData(current => current && { ...current, goals: { ...current.goals, ...values } });
+            closeGoals();
+          }} />}
           <LibrarySummary data={data} wide={wide} overview={overview} favorites={books.filter(book => book.isFavorite).length} />
 
           <Surface variant="elevated" style={[styles.overviewCard, compactPortrait && { padding: Spacing.three }]}>
@@ -198,7 +205,6 @@ const styles = StyleSheet.create({
   rating: { letterSpacing: 1 },
   storyFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     borderTopWidth: 1, marginTop: Spacing.two, paddingTop: Spacing.two },
-  loadingCard: { minHeight: 140, alignItems: 'center', justifyContent: 'center', gap: Spacing.two },
   messageCard: { alignItems: 'flex-start', gap: Spacing.two },
   emptyState: { minHeight: 320, alignItems: 'center', justifyContent: 'center', padding: Spacing.five, gap: Spacing.three },
   emptyIcon: { width: 60, height: 60, borderRadius: Radii.pill, alignItems: 'center', justifyContent: 'center' },

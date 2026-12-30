@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
+import { Skeleton } from '@/components/ui/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import type { Book } from '@/features/library/book-repository';
@@ -67,6 +68,10 @@ export function bookCoverPalette(book: Pick<CoverBook, 'id' | 'genre'>): Palette
 }
 
 type BookCoverProps = { textScale?: number; book: CoverBook; style?: StyleProp<ViewStyle>; favorite?: boolean; artworkOverlay?: ReactNode };
+
+export function BookCoverSkeleton({ style }: Pick<BookCoverProps, 'style'>) {
+  return <Skeleton style={[styles.cover, { borderColor: 'transparent' }, style]} />;
+}
 
 export function BookCover(props: BookCoverProps) {
   return (

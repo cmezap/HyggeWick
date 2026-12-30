@@ -14,7 +14,7 @@ export function Timeline({ data }: { data: Progress }) {
   const [detail, setDetail] = useState<string>();
   const groups = readingPeriods(localDateKey(), period, data.days, data.visits);
   const minutes = Math.floor(groups.reduce((sum, day) => sum + day.seconds, 0) / 60);
-  const goal = period / 7 * 300;
+  const goal = period * data.goals.minutes;
 
   return <Surface variant="subtle" style={s.surface}>
     <View style={s.row}>
@@ -33,8 +33,10 @@ export function Timeline({ data }: { data: Progress }) {
       numberOfLines={2} adjustsFontSizeToFit style={s.caption}>
       {detail ?? (period === 28 ? 'Totales cada 5 días · El último punto reúne 3 días.' : 'Toca una estrella para ver las páginas y los minutos de ese día.')}
     </Text>
-    <Text type="small" numberOfLines={1} adjustsFontSizeToFit themeColor="textSecondary">Meta de {period} días · {minutes} de {goal} min · {Math.round(100 * minutes / goal)} %</Text>
-    <ProgressBar value={minutes} max={goal} accessibilityLabel="Meta de lectura" size="medium" />
+    {data.goals.unit === 'minutes' ? <>
+      <Text type="small" numberOfLines={1} adjustsFontSizeToFit themeColor="textSecondary">Meta de {period} días · {minutes} de {goal} min · {Math.floor(100 * minutes / goal)} %</Text>
+      <ProgressBar value={minutes} max={goal} accessibilityLabel="Meta de lectura" size="medium" />
+    </> : <Text type="small" themeColor="textSecondary">{minutes} min de lectura en los últimos {period} días</Text>}
   </Surface>;
 }
 

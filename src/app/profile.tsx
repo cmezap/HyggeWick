@@ -1,15 +1,17 @@
 import { useAppViewport } from '@/components/app-viewport';
-import { useFocusEffect, useRouter, type Href } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useMemo, useState, type ComponentProps } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
+import { StreakCircle } from '@/components/home-reading-week';
 import { ThemedView } from '@/components/themed-view';
 import { Button, IconButton, Surface } from '@/components/ui';
 import { useTheme } from '@/hooks/use-theme';
+import { useReadingRefresh } from '@/hooks/use-reading-refresh';
 import { getLibraryBooks } from '@/features/library/document-storage';
 import { summarizeReadingProgress, type Book } from '@/features/library/book-repository';
 import { getReaderProfile, getReadingActivitySummary, saveReaderProfile, storeProfileAvatar, todayLocalDate, type ReaderProfile, type ReadingActivitySummary } from '@/features/profile/profile-repository';
@@ -48,7 +50,7 @@ export default function ProfileScreen() {
     }
   }, []);
 
-  useFocusEffect(useCallback(() => { void loadProfile(); }, [loadProfile]));
+  useReadingRefresh(loadProfile);
 
   const openEditor = () => {
     setName(profile?.name ?? '');
@@ -113,7 +115,7 @@ export default function ProfileScreen() {
           </View>
         </View>
 
-        {loading ? <Surface variant="subtle" style={styles.loadingCard}><ActivityIndicator color={theme.accent} /><ThemedText themeColor="textMuted">Preparando tu rincón…</ThemedText></Surface> : error ? <Surface variant="subtle" style={styles.errorCard}>
+        {loading && !profile ? null : error ? <Surface variant="subtle" style={styles.errorCard}>
           <ThemedText themeColor="error" accessibilityRole="alert">No pudimos cargar el perfil y tus estadísticas.</ThemedText>
           <Button title="Volver a intentar" size="small" variant="ghost" onPress={() => void loadProfile()} />
         </Surface> : profile && activity ? <>
@@ -156,10 +158,9 @@ export default function ProfileScreen() {
                 <StreakValue label="Mejor racha" value={activity.bestStreak} />
               </View>
               <View style={styles.weekRow}>
-                {week.map((day) => <View key={day.key} style={styles.weekDay}>
-                  <View style={[styles.dayDot, { backgroundColor: day.active ? theme.accent : theme.surfaceSelected, borderColor: day.today ? theme.accentSoft : theme.border }]}>
-                    {day.active ? <SymbolView name={{ ios: 'checkmark', android: 'check', web: 'check' }} size={12} tintColor={theme.textOnAccent} /> : null}
-                  </View>
+                {week.map((day) => <View key={day.key} style={styles.weekDay} accessible
+                  accessibilityLabel={`${day.today ? 'Hoy, ' : ''}${day.key}, ${day.active ? 'con lectura' : 'sin lectura'}`}>
+                  <StreakCircle date={day.key} read={day.active} today={day.today} />
                   <ThemedText type="small" themeColor={day.today ? 'accentSoft' : 'textMuted'}>{day.label}</ThemedText>
                 </View>)}
               </View>
@@ -248,10 +249,8 @@ const styles = StyleSheet.create({
   streakNumber: { fontSize: 27, lineHeight: 32, fontWeight: '700', fontFamily: 'serif' },
   streakDivider: { width: 1, height: 34 },
   weekRow: { flexDirection: 'row', justifyContent: 'space-between', gap: Spacing.one, paddingTop: Spacing.one },
-  weekDay: { minWidth: 30, alignItems: 'center', gap: 5 },
-  dayDot: { width: 28, height: 28, borderRadius: 14, borderWidth: Borders.subtle, alignItems: 'center', justifyContent: 'center' },
+  weekDay: { width: '12%', maxWidth: 30, alignItems: 'center', gap: 5 },
   activityLink: { alignSelf: 'flex-start', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
-  loadingCard: { minHeight: 130, alignItems: 'center', justifyContent: 'center', gap: Spacing.two },
   errorCard: { alignItems: 'flex-start', gap: Spacing.two },
   modalRoot: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: Spacing.three },
   modalBackdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(4, 2, 12, 0.72)' },

@@ -1,7 +1,7 @@
-import { ShelfImage as Image } from './shelf-image';
+import { PendingArtwork, ShelfImage as Image } from './shelf-image';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type PropsWithChildren } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedReaction } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -12,6 +12,7 @@ import {
 import { shelfDecorationArt } from '@/components/shelf-decoration-art';
 import { getShelfLightEmitters, ShelfBookReflection, ShelfLighting } from '@/components/shelf-decoration-light';
 import { ShelfDropHighlight, ShelfRailNode, useShelfRailDrag } from '@/components/shelf-rail-drag';
+import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { IconButton } from '@/components/ui';
 import type { Book } from '@/features/library/book-repository';
@@ -54,6 +55,58 @@ export function shelfDimensions(viewportWidth: number, compact: boolean) {
   const railInset = postWidth + (compact ? Spacing.two : Spacing.two + Spacing.one);
   const railWidth = Math.max(1, viewportWidth - railInset * 2);
   return { postWidth, railInset, railWidth, coverWidth: compact ? 88 : 112 };
+}
+
+type ShelfSize = { compact: boolean; viewportWidth: number };
+
+export function ShelfSkeleton({ compact, viewportWidth, first = true, rows = 2 }: ShelfSize & {
+  first?: boolean; rows?: number;
+}) {
+  const { railInset, railWidth, coverWidth } = shelfDimensions(viewportWidth, compact);
+  return <SkeletonGroup label="Cargando estantes">
+    {first && <View style={{ height: (compact ? Spacing.five + Spacing.two : Spacing.six) - Spacing.half }} />}
+    {Array.from({ length: rows }, (_, row) => (
+      <View key={row} style={[styles.shelf, { paddingHorizontal: railInset }]}>
+        <View style={{ height: Layout.minimumTouchTarget }} />
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, overflow: 'hidden',
+          height: Math.round(coverWidth * 1.65), paddingLeft: Spacing.two, marginBottom: 6 + shelfDecorationOffset }}>
+          {Array.from({ length: Math.ceil(railWidth / coverWidth) }, (_, index) => (
+            <Skeleton key={index} style={{ width: coverWidth, aspectRatio: 2 / 3 }} />
+          ))}
+        </View>
+      </View>
+    ))}
+  </SkeletonGroup>;
+}
+
+// The first batch shares one set so the crown, boards and covers appear together.
+// Keep the same provider and native image instances after revealing the shelf.
+export function ShelfReveal({ pending, children, ...size }: PropsWithChildren<ShelfSize & {
+  first: boolean; pending?: Set<symbol>;
+}>) {
+  const [images] = useState(() => pending ?? new Set<symbol>());
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let frame: number;
+    let settled = 0;
+    const deadline = Date.now() + 4000;
+    function check() {
+      // Give a failed custom cover time to mount its fallback.
+      settled = images.size ? 0 : settled + 1;
+      if (settled >= 2 || Date.now() >= deadline) setReady(true);
+      else frame = requestAnimationFrame(check);
+    }
+    frame = requestAnimationFrame(check);
+    return () => cancelAnimationFrame(frame);
+  }, [images]);
+
+  return <>
+    <View style={!ready && styles.hiddenShelf} pointerEvents={ready ? 'auto' : 'none'}
+      accessibilityElementsHidden={!ready} importantForAccessibility={ready ? 'auto' : 'no-hide-descendants'}>
+      <PendingArtwork.Provider value={images}>{children}</PendingArtwork.Provider>
+    </View>
+    {!ready && <View style={StyleSheet.absoluteFill} pointerEvents="none"><ShelfSkeleton {...size} rows={1} /></View>}
+  </>;
 }
 
 export function LibraryShelfRow({
@@ -146,7 +199,7 @@ export function LibraryShelfRow({
               <View pointerEvents="none" style={[styles.editActionsFrame, { borderColor: theme.borderEmphasized, backgroundColor: theme.surface }]} />
               <IconButton variant="subtle" disabled={saving} accessibilityLabel="Guardar edición"
                 accessibilityState={{ busy: saving }} onPress={editing.onSave} style={styles.editAction}
-                icon={saving ? <ActivityIndicator size="small" color={theme.accent} /> :
+                icon={saving ? <Skeleton style={{ width: 20, height: 20 }} /> :
                   <SymbolView name={{ ios: 'checkmark', android: 'check', web: 'check' }}
                     size={20} tintColor={theme.accent} accessible={false} />} />
               <IconButton variant="subtle" disabled={saving} accessibilityLabel="Cancelar edición"
@@ -321,6 +374,7 @@ function DecorArtwork({ id }: { id: ShelfDecorationId }) {
 }
 
 const styles = StyleSheet.create({
+  hiddenShelf: { opacity: 0 },
   shelf: { paddingTop: Spacing.one, paddingBottom: boardFootprint },
   headingRow: {
     flexDirection: 'row', alignItems: 'center',

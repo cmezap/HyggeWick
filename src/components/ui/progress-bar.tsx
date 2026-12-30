@@ -1,4 +1,4 @@
-import { StyleSheet, View, type ViewProps } from 'react-native';
+import { StyleSheet, View, type ColorValue, type ViewProps } from 'react-native';
 
 import { Radii, Spacing } from '@/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -9,6 +9,7 @@ export type ProgressBarProps = Omit<ViewProps, 'children'> & {
   min?: number;
   max?: number;
   size?: 'small' | 'medium';
+  fillColor?: ColorValue;
 };
 
 export function ProgressBar({
@@ -17,6 +18,7 @@ export function ProgressBar({
   min = 0,
   max = 100,
   size = 'small',
+  fillColor,
   style,
   ...viewProps
 }: ProgressBarProps) {
@@ -40,7 +42,7 @@ export function ProgressBar({
       <View
         style={[
           styles.progress,
-          { width: `${progress}%`, backgroundColor: theme.progress },
+          { width: `${progress}%`, backgroundColor: fillColor ?? theme.progress },
         ]}
       />
     </View>
