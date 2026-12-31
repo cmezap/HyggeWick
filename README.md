@@ -9,9 +9,10 @@ La aplicación ya cuenta con los flujos principales de biblioteca, lectura y seg
 ### Funciones implementadas
 
 - Inicio adaptable con lectura activa (portada ampliada un 20 % en tablet junto al banner), estante de libros recientes, actividad de los últimos siete días, racha máxima, tarjetas de **Metas de lectura** (diaria y anual), recuerdo de lectura y sugerencia de un libro pendiente.
-- Importación de PDF, búsqueda, filtros (favoritos y categorías personalizadas), orden, cambio manual de estado de lectura y eliminación con opción breve para deshacer; el banner y los iconos superiores de Biblioteca se precargan y permanecen estables entre cambios de vista y filtros.
-- Vista de **Estantes** en biblioteca agrupada por categoría o estado de lectura, con librero ilustrado, subsecciones (`Apilados`, `De lomo`, `Portada`), agrupación de tomos de sagas, reordenamiento por arrastre, adornos con iluminación dinámica sobre los libros y decoración en los postes.
-- Ficha del libro con búsqueda de metadatos en Open Library por ISBN, título o autor, asignación de categoría y estado de lectura manual, recomendaciones por idioma, constelación de páginas y tiempo diario, fragmentos guardados y reseña personal con estrellas.
+- Importación de PDF o alta manual mediante tarjetas de Datos, Portada y Organización. Desde el formulario se pueden crear categorías y sagas. Las imágenes del catálogo y las personalizadas admiten decoración HyggeWick opcional.
+- Vista de **Estantes** por categoría, estado de lectura o selección personalizada. El librero conserva el orden por arrastre, los tres tamaños, los huecos y los adornos. El modo personalizado admite hasta cinco repisas contiguas. El carrusel del editor busca en toda la biblioteca y carga las portadas por tandas. Al eliminar una repisa, sus libros permanecen en la biblioteca.
+- Ficha del libro con búsqueda conjunta en Google Books y Open Library, edición de metadatos, recomendaciones, constelación, diario, fragmentos y reseña. Las notas y frases se pueden crear desde la ficha. El encabezado se conserva durante la carga y la ficha guarda temporalmente los datos consultados para agilizar la reapertura.
+- Registro manual de lectura con calendario, reloj y cálculo de minutos. En los libros sin PDF, las páginas de las sesiones alimentan el porcentaje si se conoce el total. Con PDF, el lector determina el avance. El diario permite eliminar registros con cinco segundos para deshacer, y Progreso muestra un calendario de intensidad de lectura.
 - Lector PDF nativo Android con progreso y restauración de página, controles de navegación, marcadores y copia de texto.
 - Selección continua por línea con tiradores en Android y resaltados persistentes con cuatro colores. Los márgenes se aplican al contenedor del visor para mantener alineados los toques y los resaltados.
 - Fragmentos guardados desde la selección del PDF, notas y marcadores asociados al libro. Las frases de versiones anteriores se muestran en la colección de fragmentos.
@@ -82,3 +83,59 @@ El remoto `origin` debe usar SSH (`git@github.com:cmezap/HyggeWick.git`). Las su
 Cada perfil usa un nombre y un `applicationId` Android propios, así ambas variantes se pueden instalar a la vez. La variante se define en `app.config.js` mediante `APP_VARIANT` desde `eas.json`.
 
 Solo `hyggewick_test` tiene EAS Update habilitado. El comando `npm run update:test -- "Descripción del cambio"` publica una actualización de Android en el canal `test` con el entorno `preview`. Si cambia la huella del código nativo, hace falta instalar un APK compatible. Subir cambios a Git y publicar una actualización en Expo son operaciones independientes.
+
+## Catálogos de libros
+
+La aplicación muestra en una sola lista hasta dos resultados de Google Books y dos de Open Library. Para rellenar campos vacíos de una ficha valida el ISBN y el título antes de combinar datos. El total de páginas del catálogo es editable hasta que se verifica el del PDF.
+
+Habilita **Books API** y restringe la clave de Google Cloud a esa API.
+Desde la raíz del proyecto, inicia sesión en Cloudflare y despliega el Worker:
+
+```powershell
+npx wrangler@4 login
+npx wrangler@4 deploy --config worker/wrangler.toml
+npx wrangler@4 secret put GOOGLE_API_KEY --config worker/wrangler.toml
+```
+
+Pega la clave cuando Wrangler la solicite. Puedes configurar además
+`OPEN_LIBRARY_CONTACT` con un correo de contacto para identificar las consultas.
+En `.env.local`, sustituye la configuración anterior por la URL que imprimió
+Wrangler, sin el sufijo `/books/search`:
+
+```dotenv
+EXPO_PUBLIC_BOOK_CATALOG_URL=https://hyggewick-catalog.TU_SUBDOMINIO.workers.dev
+```
+
+Recarga Expo Dev y prueba **Agregar libro → Buscar en catálogos**.
+Para Test y producción, configura esa misma variable pública en el entorno
+correspondiente de EAS. Rota la clave con el mismo comando `secret put`.
+
+### Presupuesto diario y métricas
+
+`GOOGLE_DAILY_LIMIT` se configura en `worker/wrangler.toml`. El valor inicial
+es 800 intentos de consulta, incluidos los fallidos. Usa 0 para pausar Google
+Books. El contador se comparte entre las ubicaciones del Worker y cambia de día
+a medianoche en la zona del Pacífico de Estados Unidos. Al llegar al límite,
+las búsquedas siguen usando Open Library.
+
+Vuelve a desplegar el Worker para aplicar la configuración y crear el Durable
+Object de SQLite. Para habilitar el acceso a las métricas, agrega un secreto
+distinto de la clave de Google:
+
+```powershell
+npx wrangler@4 deploy --config worker/wrangler.toml
+npx wrangler@4 secret put CATALOG_METRICS_TOKEN --config worker/wrangler.toml
+```
+
+Consulta `GET /books/metrics` con el encabezado
+`Authorization: Bearer <CATALOG_METRICS_TOKEN>`. El endpoint devuelve los
+totales de hasta 30 días y el presupuesto configurado. Google cuenta intentos,
+consultas omitidas por presupuesto, éxitos y fallos. Open Library cuenta
+operaciones de catálogo atendidas por el Worker, aunque una ficha puede usar
+varias solicitudes a Open Library. Las llamadas directas de respaldo desde la
+app quedan fuera del contador. Los registros de invocación están deshabilitados
+y el contador solo guarda fechas y totales.
+
+### Comprobaciones locales
+
+Ejecuta `npx tsc --noEmit` y `node --test scripts/test-duel.cjs scripts/test-updates.cjs`. Las pruebas incluyen la migración de preferencias de estantes, el máximo de repisas, la eliminación con conservación de libros, las sesiones manuales y el respaldo entre catálogos.

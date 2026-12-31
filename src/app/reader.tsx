@@ -17,6 +17,7 @@ import { Button, IconButton } from '@/components/ui';
 import { useTheme } from '@/hooks/use-theme';
 import { formatReadingTime, getBookById, saveBookReadingSession, updateLastOpenedAt, updateReadingProgress, type Book } from '@/features/library/book-repository';
 import { combineReadingFragments } from '@/features/library/fragment-repository';
+import { rememberBook } from '@/features/library/book-detail-cache';
 import { getFavoriteQuotes, type FavoriteQuote } from '@/features/library/quote-repository';
 import { getReadingBookmarkAtPage, getReadingBookmarks, saveReadingBookmark, type ReadingBookmark } from '@/features/library/bookmark-repository';
 import { createReadingNote, getReadingNotes, type ReadingNote } from '@/features/library/reading-note-repository';
@@ -246,6 +247,7 @@ export default function ReaderScreen() {
         setLoadState('missing');
         return;
       }
+      rememberBook(result);
       setBook(result);
       baseReadingSecondsRef.current = result.readingTimeSeconds ?? 0;
       setDisplayReadingSeconds(baseReadingSecondsRef.current);
@@ -847,8 +849,8 @@ export default function ReaderScreen() {
               {activeAnnotationTab === 'notes' ? (
                 notes.length ? notes.map((item) => (
                   <Pressable key={item.id} accessibilityRole="button"
-                    accessibilityLabel={`Ir a la nota de la página ${item.page}`}
-                    onPress={() => openAnnotationPage(item.page)}
+                    accessibilityLabel={item.page === null ? 'Nota del libro, sin página' : `Ir a la nota de la página ${item.page}`}
+                    onPress={item.page === null ? undefined : () => openAnnotationPage(item.page!)}
                     style={[styles.annotationCard, { backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]}>
                     <SymbolView name={{ ios: 'note.text', android: 'sticky_note_2', web: 'sticky_note_2' }} size={18} tintColor={theme.accentSoft} />
                     <View style={styles.annotationCardBody}>
@@ -856,7 +858,7 @@ export default function ReaderScreen() {
                       <ThemedText type="small" numberOfLines={3} themeColor={item.title ? 'textSecondary' : 'text'}>{item.content}</ThemedText>
                     </View>
                     <View style={[styles.annotationPageBadge, { backgroundColor: theme.surfaceElevated }]}>
-                      <ThemedText type="smallBold" themeColor="accentSoft">Pág. {item.page}</ThemedText>
+                      <ThemedText type="smallBold" themeColor="accentSoft">{item.page === null ? 'Sin página' : `Pág. ${item.page}`}</ThemedText>
                     </View>
                   </Pressable>
                 )) : (

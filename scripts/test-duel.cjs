@@ -20,11 +20,11 @@ const db = {
 };
 
 // Transpile local imports with the same database adapter for all Expo repositories.
-function app() {
+function app(fileSystem = {}) {
   const cache = new Map();
   function load(name, base = resolve(__dirname, '../src/features')) {
     if (name === 'expo-sqlite') return { openDatabaseAsync: async () => db };
-    if (name.startsWith('expo-file-system')) return {};
+    if (name.startsWith('expo-file-system')) return fileSystem;
     const file = resolve(base, name.replace(/^@\//, resolve(__dirname, '../src') + '/')) + '.ts';
     if (cache.has(file)) return cache.get(file);
     const exports = {};
@@ -199,7 +199,7 @@ test('session migration, daily bonus, annotation counts, stale writes and reload
   await books.insertBook({ id: 'b', title: 'B', originalFileName: 'b.pdf', filePath: 'b.pdf', fileSize: 1, dateAdded: '2026-01-01' });
   sql.exec(`DROP TRIGGER duel_insert; DROP TRIGGER duel_update; DROP TABLE duel_progress; DROP TABLE duel_days;
     INSERT INTO reading_activity_days VALUES ('2026-01-01', 'a'), ('2026-01-02', 'b');
-    INSERT INTO book_reading_sessions VALUES ('legacy','b','2026-01-01',1,2400);
+    INSERT INTO book_reading_sessions (id, book_id, session_date, started_at, seconds) VALUES ('legacy','b','2026-01-01',1,2400);
     CREATE TABLE favorite_quotes(book_id TEXT); INSERT INTO favorite_quotes VALUES('b');
     CREATE TABLE reading_highlights(book_id TEXT); INSERT INTO reading_highlights VALUES('b');
     CREATE TABLE reading_notes(book_id TEXT); INSERT INTO reading_notes VALUES('b');`);
@@ -242,6 +242,120 @@ test('reset clears active and completed games without changing reading credit or
   }
 });
 
+test('manual books survive file reconciliation and their sessions count once toward activity', async () => {
+  const manualApp = app({ Directory: class { exists = true; list() { return []; } }, File: class {}, Paths: {} });
+  const library = manualApp('library/book-repository');
+  const storage = manualApp('library/document-storage');
+  const { localDateKey } = manualApp('profile/reading-streak');
+  const { deleteManualSession, getManualSessions, saveManualSession, groupBookReadingDays } = manualApp('library/manual-reading-session');
+  const profile = manualApp('profile/profile-repository');
+  const before = await profile.getReadingActivitySummary();
+  const book = await library.insertBook({ id: 'manual-log', title: 'Libro físico', originalFileName: '', filePath: '', fileSize: 0, dateAdded: new Date().toISOString() });
+  try {
+    assert.equal((await storage.getLibraryBooks()).find(item => item.id === book.id).status, 'available');
+    await library.updateBookMetadata(book.id, { totalPages: 40 });
+    const input = { date: localDateKey(), start: '09:00', end: '09:20', minutes: '', pages: '8' };
+    await assert.rejects(saveManualSession(book.id, 'invalid', { ...input, date: '2025-02-30' }));
+    await assert.rejects(saveManualSession(book.id, 'reversed', { ...input, end: '08:00', minutes: '20' }), /posterior/);
+    await assert.rejects(saveManualSession(book.id, 'same', { ...input, end: input.start }), /distintas/);
+    await saveManualSession(book.id, 'manual-log-session', { ...input, minutes: '15' });
+    await saveManualSession(book.id, 'manual-log-session', input);
+    const sessions = await getManualSessions(book.id);
+    assert.equal(sessions[0].pages, 8);
+    const diary = groupBookReadingDays([{ date: input.date, pages: [2, 3] }], sessions);
+    assert.equal(diary[0].count, 10);
+    assert.deepEqual(diary[0].pages, [2, 3]);
+    assert.equal(diary[0].sessions.length, 1);
+    const timeOnly = groupBookReadingDays([], [{ ...sessions[0], pages: null }]);
+    assert.equal(timeOnly[0].count, 0);
+    assert.equal(timeOnly[0].sessions[0].seconds, 1200);
+    assert.equal((await library.getBookById(book.id)).readingTimeSeconds, 1200);
+    assert.equal((await library.getBookById(book.id)).readingProgress, 0.2);
+    assert.equal((await profile.getReadingActivitySummary()).pagesToday, before.pagesToday + 8);
+    await deleteManualSession('another-book', sessions[0].id);
+    assert.equal((await getManualSessions(book.id)).length, 1);
+    await deleteManualSession(book.id, sessions[0].id);
+    await deleteManualSession(book.id, sessions[0].id);
+    assert.equal((await getManualSessions(book.id)).length, 0);
+    assert.equal((await library.getBookById(book.id)).readingTimeSeconds, 0);
+    assert.equal((await library.getBookById(book.id)).readingProgress, 0);
+    assert.equal((await profile.getReadingActivitySummary()).pagesToday, before.pagesToday);
+  } finally {
+    await db.runAsync('DELETE FROM book_reading_sessions WHERE book_id = ?', book.id);
+    await db.runAsync('UPDATE duel_days SET seconds = seconds - 1200 WHERE date = ?', localDateKey());
+    await storage.removeImportedDocument(book);
+  }
+});
+
+test('import metadata saves the category with the cover and preserves it on later edits', async () => {
+  const library = load('library/book-repository');
+  const book = await library.insertBook({ id: 'import-wizard', title: 'Archivo.pdf', originalFileName: 'Archivo.pdf',
+    filePath: 'Archivo.pdf', fileSize: 10, dateAdded: '2025-03-01' });
+  const category = await library.createBookCategory('Categoría de prueba del asistente');
+  try {
+    await library.updateBookMetadata(book.id, { title: 'Archivo', author: 'Usuario', coverPath: 'cover.png',
+      series: 'Saga de prueba', categoryId: category.id });
+    await library.updateBookMetadata(book.id, { language: 'es' });
+    const saved = await library.getBookById(book.id);
+    assert.equal(saved.author, 'Usuario');
+    assert.equal(saved.coverPath, 'cover.png');
+    assert.equal(saved.series, 'Saga de prueba');
+    assert.equal(saved.categoryId, category.id);
+    await library.updateBookMetadata(book.id, { categoryId: null });
+    assert.equal((await library.getBookById(book.id)).categoryId, null);
+    const { countWords, limitWordEdit, MAX_SYNOPSIS_WORDS } = load('library/book-text-limits');
+    const synopsis = 'palabra '.repeat(MAX_SYNOPSIS_WORDS).trim();
+    const longSynopsis = 'Una historia.\n\n' + synopsis;
+    await assert.rejects(library.updateBookMetadata(book.id, { description: longSynopsis }), /250 palabras/);
+    assert.equal((await library.updateBookMetadata(book.id, { description: longSynopsis }, { catalogSynopsis: longSynopsis })).description, longSynopsis);
+    assert.equal(limitWordEdit(synopsis, longSynopsis, MAX_SYNOPSIS_WORDS), synopsis);
+    assert.equal(limitWordEdit(longSynopsis, synopsis + ' Una.', MAX_SYNOPSIS_WORDS), synopsis + ' Una.');
+    assert.equal(limitWordEdit(longSynopsis, longSynopsis + ' extra', MAX_SYNOPSIS_WORDS), longSynopsis);
+    assert.equal(countWords(synopsis), MAX_SYNOPSIS_WORDS);
+    assert.equal((await library.updateBookMetadata(book.id, { description: synopsis })).description, synopsis);
+  } finally {
+    await library.deleteBook(book.id);
+    await db.runAsync('DELETE FROM book_categories WHERE id = ?', category.id);
+  }
+});
+
+test('reopening a book preserves its details, updates progress and evicts deleted or old entries', async () => {
+  const library = load('library/book-repository');
+  const { cachedBook, rememberBook } = load('library/book-detail-cache');
+  const book = await library.insertBook({ id: 'cached', title: 'Test', originalFileName: 'test.pdf',
+    filePath: 'test.pdf', fileSize: 10, dateAdded: '2025-03-01' });
+  const details = { quotes: [], bookmarks: [], notes: [{ id: 'note' }], highlights: [], readingDays: [], readingTimeDays: [] };
+  rememberBook(book, details);
+  for (let i = 0; i < 4; i++) rememberBook({ ...book, id: String(i) });
+  await library.updateReadingProgress(book.id, 7, 20);
+  rememberBook({ ...book, id: 'new' });
+  assert.equal(cachedBook('0'), undefined);
+  assert.equal(cachedBook(book.id).details, details);
+  assert.equal(cachedBook(book.id).book.currentPage, 7);
+  assert.equal(cachedBook(book.id).book.readingProgress, 0.35);
+  await library.deleteBook(book.id);
+  assert.equal(cachedBook(book.id), undefined);
+});
+
+test('tabs share the PDF scan, retry failures and check again after backgrounding', async () => {
+  let scans = 0;
+  class Directory {
+    exists = true;
+    list() {
+      if (++scans === 1) throw new Error('offline');
+      return [];
+    }
+  }
+  const storage = app({ Directory, File: class {}, Paths: { document: 'test' } })('library/document-storage');
+  await assert.rejects(storage.getLibraryBooks(), /offline/);
+  await Promise.all([storage.getLibraryBooks(), storage.getLibraryBooks()]);
+  await storage.getLibraryBooks();
+  assert.equal(scans, 2);
+  storage.invalidateLibraryFiles();
+  await storage.getLibraryBooks();
+  assert.equal(scans, 3);
+});
+
 test('daily targets persist, split sessions at midnight and count a reread once per day', async () => {
   const library = load('library/book-repository');
   const profile = load('profile/profile-repository');
@@ -274,6 +388,9 @@ test('daily targets persist, split sessions at midnight and count a reread once 
   await assert.rejects(goals.saveReadingGoals({ ...target, pages: 0.5 }));
   const saved = await app()('profile/reading-goals').getGoalProgress();
   for (const [key, value] of Object.entries(target)) assert.equal(saved[key], value);
+  await profile.deleteBookReadingDay('daily', { date: yesterday, pages: [3, 4] });
+  assert.deepEqual(await profile.getBookReadingActivity('daily'), [{ date: localDateKey(), pages: [4] }]);
+  assert.equal((await library.getBookById('daily')).readingTimeSeconds, 180);
   await library.deleteBook('daily');
 });
 
@@ -316,6 +433,170 @@ test('retired encounters end the story and preserve earned decorations', async (
     const saved = await repo.loadQuest();
     assert.deepEqual(saved.quest, { level: 3, battle: null });
     assert.equal(allTrophyIds.slice(0, saved.unlockedTrophies).length, level);
+  }
+});
+
+test('blank spaces retain their width and order after saving a shelf', () => {
+  const { addShelfSection, moveShelfNode, deleteShelfSection, parseShelfLayout } = load('library/shelf-layout');
+  const { measureShelfRail, findShelfDrop } = load('library/shelf-rail-layout');
+  const book = { id: 'one' };
+  const base = { order: ['book:one'], sections: [] };
+  const { key, layout } = addShelfSection(base, 'spacer');
+  const moved = moveShelfNode(layout, key, { section: null, before: 'book:one' });
+  const saved = parseShelfLayout(JSON.parse(JSON.stringify(moved)));
+  assert.deepEqual(saved, moved);
+  const normal = measureShelfRail(base, [book], [book], 88, false);
+  const spaced = measureShelfRail(saved, [book], [book], 88, false);
+  assert.equal(spaced.cells.length, 1);
+  assert.equal(spaced.cells[0].x - normal.cells[0].x, Math.round(88 * 1.1) + 6);
+  const editing = measureShelfRail(saved, [book], [book], 88, true);
+  assert.equal(findShelfDrop(editing, 'book:one', editing.panels[0].x + 4, 50).section, null);
+  assert.deepEqual(moveShelfNode(saved, 'book:one', { section: key }), saved);
+  assert.deepEqual(deleteShelfSection(saved, key), base);
+});
+
+test('individual ornament sizes survive editing and scale with the shelf', () => {
+  const { selectableShelfDecorationIds } = load('library/library-shelves');
+  const { addShelfDecorations, addShelfSection, parseShelfLayout, getCurrentShelfLayout } = load('library/shelf-layout');
+  const { measureShelfRail } = load('library/shelf-rail-layout');
+  const id = selectableShelfDecorationIds[0];
+  const layout = addShelfDecorations({ order: [], sections: [] }, [id]);
+  for (const size of [50, 75, 100]) {
+    const draft = addShelfSection({ ...layout, objectSizes: { [id]: size } }, 'spacer').layout;
+    const saved = getCurrentShelfLayout(parseShelfLayout(JSON.parse(JSON.stringify(draft))), []);
+    assert.equal(saved.objectSizes[id], size);
+    for (const scale of [0.8, 1, 1.25]) {
+      const rail = measureShelfRail(saved, [], [], 88 * scale, false, scale);
+      assert.equal(rail.cells[0].height, Math.round(88 * scale * 1.1 * 1.5 * size / 100));
+    }
+  }
+});
+
+test('catalog worker returns at most two results per provider and keeps Open Library if Google fails', async () => {
+  const { default: worker, CatalogUsage } = app()('../../worker/index');
+  const metricsDb = new DatabaseSync(':memory:');
+  const usage = new CatalogUsage({ storage: { sql: { exec: (sql, ...args) => metricsDb.prepare(sql).all(...args) } } });
+  const originalFetch = global.fetch;
+  let googleFails = false;
+  let googleCalls = 0;
+  global.fetch = async (url, options) => {
+    if (url.startsWith('https://www.googleapis.com/')) {
+      googleCalls++;
+      assert.equal(options.headers['X-Goog-Api-Key'], 'mock-key');
+      if (googleFails) return new Response(null, { status: 429 });
+      return Response.json({ items: [1, 2, 3].map(id => ({ id: String(id), volumeInfo: { title: 'Libro ' + id, pageCount: 230 } })) });
+    }
+    return Response.json({ docs: [1, 2, 3].map(id => ({ key: '/works/OL' + id + 'W', title: 'Obra ' + id })) });
+  };
+  try {
+    const env = { GOOGLE_API_KEY: 'mock-key', GOOGLE_DAILY_LIMIT: '2', CATALOG_METRICS_TOKEN: 'test-token',
+      SEARCH_RATE_LIMIT: { limit: async () => ({ success: true }) },
+      CATALOG_USAGE: { idFromName: name => name, get: () => ({ fetch: (url, init) => usage.fetch(new Request(url, init)) }) } };
+    const query = new Request('https://worker.example/books/search?title=Ciudades');
+    const both = await (await worker.fetch(query, env)).json();
+    assert.equal(both.google.length, 2);
+    assert.equal(both.google[0].google.pageCount, 230);
+    assert.equal(both.openLibrary.length, 2);
+    googleFails = true;
+    const fallback = await (await worker.fetch(query, env)).json();
+    assert.equal(fallback.google, null);
+    assert.equal(fallback.openLibrary.length, 2);
+    const exhausted = await (await worker.fetch(query, env)).json();
+    assert.equal(exhausted.google, null);
+    assert.equal(exhausted.openLibrary.length, 2);
+    assert.equal(googleCalls, 2);
+    const metricsUrl = 'https://worker.example/books/metrics';
+    assert.equal((await worker.fetch(new Request(metricsUrl), env)).status, 404);
+    const metrics = await (await worker.fetch(new Request(metricsUrl, { headers: { Authorization: 'Bearer test-token' } }), env)).json();
+    assert.deepEqual(metrics.days[0], { day: metrics.today, google_attempts: 2, google_blocked: 1,
+      google_success: 1, google_failure: 1, open_library_success: 3, open_library_failure: 0 });
+    assert.equal((await worker.fetch(query, { ...env, SEARCH_RATE_LIMIT: { limit: async () => ({ success: false }) } })).status, 429);
+  } finally {
+    global.fetch = originalFetch;
+    metricsDb.close();
+  }
+});
+
+test('PDF totals take priority over catalog or manual totals and only reader updates move progress', async () => {
+  const books = load('library/book-repository');
+  const id = 'edit-page-total';
+  await books.insertBook({ id, title: 'Libro', originalFileName: 'libro.pdf',
+    filePath: 'libro.pdf', fileSize: 1, dateAdded: new Date().toISOString() });
+  try {
+    const estimate = await books.updateBookMetadata(id, { totalPages: 60 });
+    assert.equal(estimate.totalPages, 60);
+    assert.equal(estimate.readingProgress, 0);
+    await books.recordPdfPageCount(id, 100);
+    const detected = await books.getBookById(id);
+    assert.equal(detected.totalPages, 100);
+    assert.equal(detected.readingProgress, 0);
+    await books.updateReadingProgress(id, 25, 100);
+    await db.runAsync(`INSERT INTO book_reading_sessions (id, book_id, session_date, started_at, seconds, manual, pages)
+      VALUES ('pdf-manual-session', ?, '2020-01-01', 0, 60, 1, 12)`, id);
+    const edited = await books.updateBookMetadata(id, { totalPages: 50, series: 'Saga' });
+    assert.equal(edited.totalPages, 100);
+    assert.equal(edited.readingProgress, 0.25);
+    assert.equal(edited.series, 'Saga');
+  } finally {
+    await db.runAsync("DELETE FROM book_reading_sessions WHERE id = 'pdf-manual-session'");
+    await db.runAsync("UPDATE duel_days SET seconds = seconds - 60 WHERE date = '2020-01-01'");
+    await books.deleteBook(id);
+  }
+});
+
+test('a complete catalog edition skips supplementary ISBN lookups', async () => {
+  const { lookupCatalogResult } = app()('library/book-catalog');
+  const google = { title: 'Libro', author: 'Autor', description: 'Reseña', genre: 'Novela', language: 'Español',
+    publisher: 'Editorial', publicationDate: '2020', coverUrl: 'https://books.google.com/books/content?id=test',
+    isbn: '9781101873175', authorId: null, workKey: null, pageCount: 300 };
+  const originalFetch = global.fetch;
+  let calls = 0;
+  global.fetch = async () => { calls++; throw new Error('Unexpected fetch'); };
+  try {
+    const result = await lookupCatalogResult({ workKey: 'google:test', google });
+    assert.deepEqual(result, google);
+    assert.equal(calls, 0);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('catalog search combines providers and fills only missing fields from matching ISBN and title', async () => {
+  const previousUrl = process.env.EXPO_PUBLIC_BOOK_CATALOG_URL;
+  const originalFetch = global.fetch;
+  process.env.EXPO_PUBLIC_BOOK_CATALOG_URL = 'https://catalog.example';
+  try {
+    const { searchBookCatalog, lookupCatalogResult } = app()('library/book-catalog');
+    const { lookupOpenLibraryResult } = app()('library/open-library');
+    const primary = { isbn: '9781101873175', title: 'Un libro', author: 'Autora', publisher: 'Editorial original',
+      description: '', genre: '', language: '', publicationDate: '', coverUrl: null, authorId: null, workKey: null };
+    const google = { workKey: 'google:1', title: primary.title, google: primary };
+    const open = { workKey: '/works/OL1W', title: 'Otro libro' };
+    let extra = { ...primary, title: 'UN LIBRO!', description: 'Sinopsis', publisher: 'Otra editorial', pageCount: 240 };
+    let openResults = [open];
+    global.fetch = async input => {
+      const query = new URL(input).searchParams;
+      if (new URL(input).pathname === '/books/OL1M.json') return Response.json({ title: 'Otro libro', number_of_pages: 190 });
+      return Response.json({ google: [google], openLibrary: openResults, googleEnabled: true,
+        openLibraryEdition: query.get('supplement') === 'openLibrary' ? extra : null });
+    };
+    assert.deepEqual(await searchBookCatalog('libro', ''), [google, open]);
+    assert.equal((await lookupOpenLibraryResult({ ...open, editionKey: '/books/OL1M' })).pageCount, 190);
+    openResults = null;
+    assert.deepEqual(await searchBookCatalog('libro', ''), [google]);
+    const result = await lookupCatalogResult(google);
+    assert.equal(result.description, 'Sinopsis');
+    assert.equal(result.pageCount, 240);
+    assert.equal(result.publisher, primary.publisher);
+    assert.equal(result.title, primary.title);
+    extra = { ...extra, title: 'Otro libro' };
+    assert.deepEqual(await lookupCatalogResult(google), primary);
+    extra = { ...extra, title: primary.title, isbn: '9780140328721' };
+    assert.deepEqual(await lookupCatalogResult(google), primary);
+  } finally {
+    global.fetch = originalFetch;
+    if (previousUrl === undefined) delete process.env.EXPO_PUBLIC_BOOK_CATALOG_URL;
+    else process.env.EXPO_PUBLIC_BOOK_CATALOG_URL = previousUrl;
   }
 });
 
@@ -375,4 +656,78 @@ test('widget keeps shelf order, positions, ornaments and complete stacks across 
     }
   }
   assert.equal(sortLibrary([{...books[0],lastOpenedAt:'2026-02-01'}, {...books[1],lastOpenedAt:'2026-02-04'}], 'opened')[0].id, '1');
+});
+
+test('custom shelves preserve older view settings and persist up to five ordered rows', async () => {
+  sql.exec(`
+    DROP TABLE IF EXISTS library_view_preferences;
+    CREATE TABLE library_view_preferences (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      view_mode TEXT NOT NULL CHECK (view_mode IN ('grid', 'shelves')),
+      shelf_grouping TEXT NOT NULL CHECK (shelf_grouping IN ('category', 'reading-state')),
+      cabinet_decorations_json TEXT NOT NULL DEFAULT '[]'
+    );
+    INSERT INTO library_view_preferences VALUES (1, 'shelves', 'reading-state', '["bluebell-vines"]');
+  `);
+  const repository = app();
+  const books = repository('library/book-repository');
+  const { getLibraryShelves } = repository('library/library-shelves');
+  const added = { id: 'custom-book', title: 'Libro', originalFileName: '', filePath: '', fileSize: 0, dateAdded: new Date().toISOString() };
+  const book = await books.insertBook(added);
+  try {
+    assert.deepEqual(await books.getLibraryViewPreferences(), {
+      viewMode: 'shelves', shelfGrouping: 'reading-state', cabinetDecorations: ['bluebell-vines'],
+    });
+    await assert.rejects(books.saveCustomShelf(null, '', []), /nombre para el primer/);
+    const first = await books.saveCustomShelf(null, 'Mis favoritos', [book.id, book.id]);
+    assert.deepEqual(first.bookIds, [book.id]);
+    const second = await books.saveCustomShelf(null, '', []);
+    await books.saveCustomShelf(second.id, '', [book.id]);
+    await books.saveLibraryViewPreferences({ shelfGrouping: 'custom' });
+    const shelves = await app()('library/book-repository').getCustomShelves();
+    assert.deepEqual(getLibraryShelves([book], [], 'custom', shelves).map(({ key, name, books }) => [key, name, books.length]),
+      [['custom:1', 'Mis favoritos', 1], ['custom:2', '', 1]]);
+    assert.deepEqual(getLibraryShelves([], [], 'custom', shelves).map(({ books }) => books.length), [0, 0]);
+    assert.equal((await books.getLibraryViewPreferences()).shelfGrouping, 'custom');
+    const results = await Promise.allSettled(Array.from({ length: 4 }, () => books.saveCustomShelf(null, '', [])));
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, 3);
+    assert.equal((await books.getCustomShelves()).length, 5);
+    await books.saveLibraryShelfLayout('custom:2', { order: [], sections: [] });
+    await books.saveLibraryShelfLayout('custom:3', { order: [], sections: [] });
+    await books.deleteCustomShelf(second.id);
+    assert.deepEqual((await books.getCustomShelves()).map(shelf => shelf.id), [1, 3, 4, 5]);
+    assert.equal((await books.getLibraryShelfLayouts())['custom:2'], undefined);
+    assert.ok((await books.getLibraryShelfLayouts())['custom:3']);
+    assert.ok(await books.getBookById(book.id));
+    assert.equal((await books.getCustomShelves())[0].bookIds[0], book.id);
+    assert.ok((await books.saveCustomShelf(null, 'Nueva fila', [])).id > 5);
+  } finally {
+    sql.exec('DELETE FROM library_shelf_custom; DELETE FROM library_view_preferences;');
+    await books.deleteBook(book.id);
+  }
+});
+
+test('notes created from the book summary have no page and legacy notes keep theirs', async () => {
+  const repository = app();
+  const books = repository('library/book-repository');
+  const notes = repository('library/reading-note-repository');
+  const id = 'summary-note-test';
+  await books.insertBook({ id, title: 'Libro', originalFileName: '', filePath: '', fileSize: 0, dateAdded: new Date().toISOString() });
+  // Earlier tests use a minimal table for counting annotations.
+  sql.exec(`DROP TABLE IF EXISTS reading_notes;
+    CREATE TABLE reading_notes (id TEXT PRIMARY KEY, book_id TEXT NOT NULL, page INTEGER NOT NULL,
+      title TEXT, content TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    INSERT INTO reading_notes VALUES ('legacy-note','summary-note-test',12,NULL,'Antes','2025-01-01','2025-01-01');`);
+  try {
+    const created = await notes.createReadingNote({ bookId: id, page: null, content: 'Reflexión' });
+    assert.equal(created.page, null);
+    const longNote = 'palabra '.repeat(501);
+    await assert.rejects(notes.createReadingNote({ bookId: id, page: null, content: longNote }), /500 palabras/);
+    await assert.rejects(notes.updateReadingNote(created.id, id, { title: null, content: longNote }), /500 palabras/);
+    assert.equal((await notes.getReadingNotesAtPage(id, 12))[0].id, 'legacy-note');
+    assert.equal((await notes.getReadingNotes(id)).length, 2);
+    assert.equal((await notes.updateReadingNote(created.id, id, { title: null, content: 'Editada' })).page, null);
+  } finally {
+    await books.deleteBook(id);
+  }
 });

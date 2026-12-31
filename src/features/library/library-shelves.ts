@@ -22,13 +22,16 @@ export const shelfDecorationIds = [
 export type ShelfDecorationId = (typeof shelfDecorationIds)[number];
 export const cabinetDecorationIds = ['bluebell-vines'] as const;
 export type CabinetDecorationId = (typeof cabinetDecorationIds)[number];
-export type ShelfGrouping = 'category' | 'reading-state';
+export type ShelfGrouping = 'category' | 'reading-state' | 'custom';
 export type ShelfPresentation = 'spine' | 'cover' | 'stack';
-export type ShelfKey = `category:${number}` | 'uncategorized' | `reading-state:${ReadingState}`;
+export type ShelfKey = `category:${number}` | 'uncategorized' | `reading-state:${ReadingState}` | `custom:${number}`;
 export type ShelfDecorations = Partial<Record<ShelfKey, ShelfDecorationId[]>>;
 export type ShelfItemKey = `book:${string}` | `decor:${ShelfDecorationId}`;
 export type ShelfOrders = Partial<Record<ShelfKey, ShelfItemKey[]>>;
 export type LibraryShelf = { key: ShelfKey; name: string; books: Book[] };
+export const MAX_CUSTOM_SHELVES = 5;
+export const MAX_CUSTOM_SHELF_NAME_LENGTH = 60;
+export type CustomShelf = { id: number; name: string; bookIds: string[] };
 export type ShelfItem =
   | { kind: 'book'; key: `book:${string}`; book: Book }
   | { kind: 'decoration'; key: `decor:${ShelfDecorationId}`; id: ShelfDecorationId };
@@ -58,7 +61,19 @@ export function getLibraryShelves(
   books: readonly Book[],
   categories: readonly BookCategory[],
   grouping: ShelfGrouping = 'category',
+  customShelves: readonly CustomShelf[] = [],
 ): LibraryShelf[] {
+  if (grouping === 'custom') {
+    const booksById = new Map(books.map(book => [book.id, book]));
+    return customShelves.map(({ id, name, bookIds }) => ({
+      key: `custom:${id}`,
+      name,
+      books: bookIds.flatMap(bookId => {
+        const book = booksById.get(bookId);
+        return book ? [book] : [];
+      }),
+    }));
+  }
   if (grouping === 'reading-state') {
     const pending: LibraryShelf = { key: 'reading-state:pending', name: 'Pendientes', books: [] };
     const reading: LibraryShelf = { key: 'reading-state:reading', name: 'En lectura', books: [] };

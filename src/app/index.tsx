@@ -1,12 +1,13 @@
-import { Link, usePathname } from 'expo-router';
+import { Link, usePathname, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useContext, useRef, useState, type ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
 import { useAppViewport } from '@/components/app-viewport';
 
 import { LaunchReady } from '@/components/launch-scene';
+import { BookImportWizard } from '@/components/book-import-wizard';
 import { BookCover, BookCoverSkeleton } from '@/components/book-cover';
 import { HomeReadingWeek } from '@/components/home-reading-week';
 import { ReadingSky } from '@/components/reading-card';
@@ -20,6 +21,7 @@ import { getLibraryBooks } from '@/features/library/document-storage';
 import type { Book } from '@/features/library/book-repository';
 import { getGoalProgress, type GoalProgress } from '@/features/profile/reading-goals';
 import { openBook } from '@/features/library/open-book';
+import { createId } from '@/features/library/document-storage';
 import { pickPdf } from '@/features/library/pick-pdf';
 import { getLatestAvailableFragment } from '@/features/library/fragment-repository';
 import { getLatestAvailableReadingNote } from '@/features/library/reading-note-repository';
@@ -88,6 +90,8 @@ export default function HomeScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [openNotice, setOpenNotice] = useState<string | null>(null);
+  const router = useRouter();
+  const [importDraft, setImportDraft] = useState<{ id: string; fileName?: string } | null>(null);
   const [importing, setImporting] = useState(false);
   const [goals, setGoals] = useState<GoalProgress | null>(null);
   const [readingActivity, setReadingActivity] = useState<ReadingActivitySummary | null>(null);
@@ -136,7 +140,7 @@ export default function HomeScreen() {
   const recent = books.filter((book) => book.status === 'available')
     .sort((a, b) => (b.lastOpenedAt ?? b.dateAdded).localeCompare(a.lastOpenedAt ?? a.dateAdded));
   const current = recent.find((book) => book.readingState === 'reading');
-  const shelf = recent.slice(0, width >= Layout.tabletBreakpoint ? 6 : 4);
+  const shelf = recent.slice(0, 8);
   const pending = recent.filter((book) => book.readingState === 'pending');
   const suggestion = pending.find((book) => book.isFavorite)
     ?? pending.find((book) => !shelf.includes(book))
@@ -180,6 +184,20 @@ export default function HomeScreen() {
     shelfScroll.current?.scrollTo({ x: page * shelfWidth, animated: true });
     setShelfPage(page);
   }
+
+  const shelfPagination = !loadingBooks && lastShelfPage > 0 ? (
+    <View style={styles.shelfPagination}>
+      <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">
+        {firstVisibleBook + 1}–{Math.min(firstVisibleBook + booksPerPage, shelf.length)} de {shelf.length}
+      </ThemedText>
+      <IconButton accessibilityLabel="Libros recientes anteriores" variant="subtle"
+        disabled={visibleShelfPage === 0} onPress={() => scrollToShelfPage(visibleShelfPage - 1)}
+        icon={<SymbolView name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} size={18} tintColor={paper.text} />} />
+      <IconButton accessibilityLabel="Libros recientes siguientes" variant="subtle"
+        disabled={visibleShelfPage === lastShelfPage} onPress={() => scrollToShelfPage(visibleShelfPage + 1)}
+        icon={<SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={18} tintColor={paper.text} />} />
+    </View>
+  ) : null;
 
   function read(book: Book, page?: number) {
     const issue = openBook(book, pathname, page);
@@ -243,8 +261,8 @@ export default function HomeScreen() {
               <ThemedText type="small" themeColor="textSecondary" style={styles.emptyDescription}>
                 Cuando importes un libro nuevo, aparecerá aquí.
               </ThemedText>
-              <Button title="Importar PDF" variant="goldPill" size="small" hitSlop={5} loading={importing}
-                onPress={() => void importBook()} style={styles.action} />
+              <Button title="Agregar libro" variant="goldPill" size="small" hitSlop={5} loading={importing}
+                onPress={addBook} style={styles.action} />
             </View>
           </View>
         ) : (
@@ -254,8 +272,8 @@ export default function HomeScreen() {
               <ThemedText type="small" themeColor="textSecondary" style={styles.emptyDescription}>
                 Cuando importes un libro nuevo, aparecerá aquí.
               </ThemedText>
-              <Button title="Importar PDF" variant="goldPill" size="small" hitSlop={5} loading={importing}
-                onPress={() => void importBook()} style={[styles.action, styles.recommendationAction]} />
+              <Button title="Agregar libro" variant="goldPill" size="small" hitSlop={5} loading={importing}
+                onPress={addBook} style={[styles.action, styles.recommendationAction]} />
             </View>
             <EmptyArtwork source={emptySuggestionArtwork} />
           </View>
@@ -318,11 +336,22 @@ export default function HomeScreen() {
     </View>
   ) : null;
 
+  function addBook() {
+    Alert.alert('Agregar libro', 'Elige cómo añadirlo a tu biblioteca.', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Importar PDF', onPress: () => void importBook() },
+      { text: 'Agregar sin PDF', onPress: () => setImportDraft({ id: createId() }) },
+    ]);
+  }
+
   async function importBook() {
     setImporting(true);
     setOpenNotice(null);
     try {
-      if (await pickPdf()) await loadBooks();
+      const imported = await pickPdf();
+      if (!imported) return;
+      if (imported.duplicate) router.push({ pathname: '/book/[id]', params: { id: imported.id } });
+      else setImportDraft(imported);
     } catch (error) {
       setOpenNotice(error instanceof Error ? error.message : 'No se pudo importar el PDF.');
     } finally {
@@ -331,6 +360,7 @@ export default function HomeScreen() {
   }
 
   return (
+    <>
     <ScrollView
       showsVerticalScrollIndicator={false}
       bounces={false}
@@ -428,11 +458,11 @@ export default function HomeScreen() {
                     <ThemedText type="small" themeColor="textSecondary" style={styles.phoneHeroSubtitle}>
                       Guarda tus libros, notas y fragmentos favoritos
                     </ThemedText>
-                    <Button title="Importar primer PDF" loading={importing} onPress={() => void importBook()}
+                    <Button title="Agregar libro" loading={importing} onPress={addBook}
                       style={styles.phonePrimaryAction} />
                   </View>
                 ) : (
-                  <Button title="Importar PDF" variant="goldPill" size="small" hitSlop={5} loading={importing} onPress={() => void importBook()} style={styles.action} />
+                  <Button title="Agregar libro" variant="goldPill" size="small" hitSlop={5} loading={importing} onPress={addBook} style={styles.action} />
                 )
               ) : null}
             </View>
@@ -456,19 +486,7 @@ export default function HomeScreen() {
                   <View style={styles.heading}>
                     <ThemedText accessibilityRole="header" type="subtitle" style={compactPortrait && styles.phoneHeading}>Libros recientes</ThemedText>
                     <View style={styles.shelfActions}>
-                      {!compactPortrait && lastShelfPage > 0 ? (
-                        <View style={styles.shelfPagination}>
-                          <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">
-                            {firstVisibleBook + 1}–{Math.min(firstVisibleBook + booksPerPage, shelf.length)} de {shelf.length}
-                          </ThemedText>
-                          <IconButton accessibilityLabel="Libros recientes anteriores" variant="subtle"
-                            disabled={visibleShelfPage === 0} onPress={() => scrollToShelfPage(visibleShelfPage - 1)}
-                            icon={<SymbolView name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} size={18} tintColor={paper.text} />} />
-                          <IconButton accessibilityLabel="Libros recientes siguientes" variant="subtle"
-                            disabled={visibleShelfPage === lastShelfPage} onPress={() => scrollToShelfPage(visibleShelfPage + 1)}
-                            icon={<SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={18} tintColor={paper.text} />} />
-                        </View>
-                      ) : null}
+                      {!compactPortrait && shelfPagination}
                       <Link href="/library" asChild>
                         <Button title="Ver biblioteca" variant="goldPill" size="small" hitSlop={5} />
                       </Link>
@@ -476,22 +494,12 @@ export default function HomeScreen() {
                   </View>
                   {loadingBooks ? (
                     <SkeletonGroup label="Cargando libros recientes" style={[styles.shelf, { overflow: 'hidden' }]}>
-                      {Array.from({ length: compactPortrait ? 4 : booksPerPage }, (_, index) => (
+                      {Array.from({ length: booksPerPage }, (_, index) => (
                         <View key={index} style={[styles.shelfItem, { width: compactPortrait ? preferredShelfCardWidth : shelfCardWidth }]}>
                           <BookCoverSkeleton />
                         </View>
                       ))}
                     </SkeletonGroup>
-                  ) : compactPortrait ? (
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf}>
-                      {shelf.map((book) => (
-                        <Pressable key={book.id} accessibilityRole="button" accessibilityLabel={`Abrir ${book.title}`}
-                          onPress={() => read(book)} style={({ pressed }) => [styles.shelfItem, { width: preferredShelfCardWidth }, pressed && styles.pressed]}>
-                          <BookCover book={book} />
-                          <ThemedText type="smallBold" numberOfLines={2}>{book.title.replace(/\.pdf$/i, '')}</ThemedText>
-                        </Pressable>
-                      ))}
-                    </ScrollView>
                   ) : (
                     <ScrollView ref={shelfScroll} horizontal pagingEnabled snapToInterval={shelfWidth}
                       decelerationRate="fast" disableIntervalMomentum showsHorizontalScrollIndicator={false}
@@ -507,7 +515,7 @@ export default function HomeScreen() {
                           importantForAccessibility={page === visibleShelfPage ? 'auto' : 'no-hide-descendants'}>
                           {pageBooks.map((book) => (
                             <Pressable key={book.id} accessibilityRole="button" accessibilityLabel={`Abrir ${book.title}`}
-                              onPress={() => read(book)} style={({ pressed }) => [styles.shelfItem, { width: shelfCardWidth }, pressed && styles.pressed]}>
+                              onPress={() => read(book)} style={({ pressed }) => [styles.shelfItem, { width: compactPortrait ? preferredShelfCardWidth : shelfCardWidth }, pressed && styles.pressed]}>
                               <BookCover book={book} />
                               <ThemedText type="smallBold" numberOfLines={2}>{book.title.replace(/\.pdf$/i, '')}</ThemedText>
                             </Pressable>
@@ -516,6 +524,7 @@ export default function HomeScreen() {
                       ))}
                     </ScrollView>
                   )}
+                  {compactPortrait && shelfPagination && <View style={styles.phoneShelfPagination}>{shelfPagination}</View>}
                 </View>
               ) : null}
               {showWeek ? (
@@ -549,6 +558,11 @@ export default function HomeScreen() {
         </View>
       </SurfaceScheme.Provider>
     </ScrollView>
+    {importDraft && <BookImportWizard key={importDraft.id} {...importDraft} onCancel={() => setImportDraft(null)} onDone={() => {
+      setImportDraft(null);
+      router.push({ pathname: '/book/[id]', params: { id: importDraft.id, imported: 'yes' } });
+    }} />}
+    </>
   );
 }
 
@@ -654,6 +668,7 @@ const styles = StyleSheet.create({
   compactAction: { minWidth: 0, minHeight: Layout.minimumTouchTarget - 4, paddingHorizontal: Spacing.two + Spacing.one },
   heading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: Spacing.two },
   shelfActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two },
+  phoneShelfPagination: { alignSelf: 'center' },
   shelfPagination: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   shelf: { flexDirection: 'row', gap: Spacing.three },
   shelfItem: { gap: Spacing.one },

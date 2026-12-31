@@ -155,21 +155,24 @@ export async function getReadingActivitySummary(): Promise<ReadingActivitySummar
   const db = await database();
   const today = localDateKey();
   const [dayRows, countRow, profileRow] = await Promise.all([
-    db.getAllAsync<{ activity_date: string }>('SELECT activity_date FROM reading_activity_days ORDER BY activity_date DESC LIMIT 3660'),
+    db.getAllAsync<{ activity_date: string }>('SELECT activity_date FROM reading_activity_days UNION SELECT session_date FROM book_reading_sessions WHERE manual = 1 ORDER BY activity_date DESC LIMIT 3660'),
     db.getFirstAsync<{ pages_read: number; pages_today: number }>(
-      `SELECT COUNT(*) AS pages_read, COUNT(CASE WHEN COALESCE(last_visit_date, activity_date) = ? THEN 1 END) AS pages_today
-       FROM reading_page_visits`, today),
+      `SELECT COUNT(*) + COALESCE((SELECT SUM(pages) FROM book_reading_sessions WHERE manual = 1), 0) AS pages_read,
+        COUNT(CASE WHEN COALESCE(last_visit_date, activity_date) = ? THEN 1 END) +
+        COALESCE((SELECT SUM(pages) FROM book_reading_sessions WHERE manual = 1 AND session_date = ?), 0) AS pages_today
+       FROM reading_page_visits`, today, today),
     db.getFirstAsync<Record<string, unknown>>('SELECT * FROM reader_profile WHERE profile_id = 1'),
   ]);
   const activeDays = dayRows.map((row) => row.activity_date);
+  const best = calculateBestStreak(activeDays);
   const profile = profileRow ? profileFromRow(profileRow) : { name: '', tagline: '', avatarUri: null, bestStreak: 0, bestStreakDate: null };
   return {
     activeDays,
     pagesRead: Number(countRow?.pages_read ?? 0),
     pagesToday: Number(countRow?.pages_today ?? 0),
     currentStreak: calculateCurrentStreak(activeDays, today),
-    bestStreak: profile.bestStreak,
-    bestStreakDate: profile.bestStreakDate,
+    bestStreak: Math.max(best.length, profile.bestStreak),
+    bestStreakDate: best.length > profile.bestStreak ? best.endDate : profile.bestStreakDate,
   };
 }
 
@@ -187,6 +190,18 @@ export async function getBookReadingActivity(bookId: string): Promise<BookReadin
     days.set(row.activity_date, pages);
   }
   return [...days].map(([date, pages]) => ({ date, pages }));
+}
+
+export async function deleteBookReadingDay(bookId: string, day: BookReadingDay): Promise<void> {
+  const operation = readingActivityQueue.then(async () => {
+    const db = await database();
+    await db.runAsync(
+      'DELETE FROM reading_page_visits WHERE book_id = ? AND activity_date = ? AND page IN (SELECT value FROM json_each(?))',
+      bookId, day.date, JSON.stringify(day.pages),
+    );
+  });
+  readingActivityQueue = operation.then(() => undefined, () => undefined);
+  await operation;
 }
 
 export function todayLocalDate() { return localDateKey(); }

@@ -19,7 +19,7 @@ export function SkeletonShine() {
       animationTimingFunction: 'linear',
       animationIterationCount: 'infinite',
     }]}>
-      <LinearGradient style={StyleSheet.absoluteFill} colors={['#FFFFFF00', '#FFFFFF5C', '#FFFFFF00']}
+      <LinearGradient style={StyleSheet.absoluteFill} colors={['#F1DBFF00', '#F1DBFF30', '#F1DBFF00']}
         locations={[0.15, 0.5, 0.85]} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} />
     </Animated.View>
   );

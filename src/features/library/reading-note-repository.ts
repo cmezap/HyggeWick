@@ -1,9 +1,10 @@
 import * as SQLite from 'expo-sqlite';
+import { countWords, MAX_READING_NOTE_WORDS } from './book-text-limits';
 
 export type ReadingNote = {
   id: string;
   bookId: string;
-  page: number;
+  page: number | null;
   title: string | null;
   content: string;
   createdAt: string;
@@ -31,12 +32,32 @@ async function database() {
           CREATE TABLE IF NOT EXISTS reading_notes (
             id TEXT PRIMARY KEY NOT NULL,
             book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
-            page INTEGER NOT NULL CHECK (page >= 1),
+            page INTEGER CHECK (page >= 1),
             title TEXT,
             content TEXT NOT NULL CHECK (length(trim(content)) > 0),
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
           );
+        `);
+        const columns = await db.getAllAsync<{ name: string; notnull: number }>('PRAGMA table_info(reading_notes)');
+        if (columns.some(column => column.name === 'page' && column.notnull)) {
+          await db.execAsync(`
+            ALTER TABLE reading_notes RENAME TO reading_notes_legacy;
+            CREATE TABLE reading_notes (
+              id TEXT PRIMARY KEY NOT NULL,
+              book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+              page INTEGER CHECK (page >= 1),
+              title TEXT,
+              content TEXT NOT NULL CHECK (length(trim(content)) > 0),
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            INSERT INTO reading_notes (id, book_id, page, title, content, created_at, updated_at)
+              SELECT id, book_id, page, title, content, created_at, updated_at FROM reading_notes_legacy;
+            DROP TABLE reading_notes_legacy;
+          `);
+        }
+        await db.execAsync(`
           CREATE INDEX IF NOT EXISTS reading_notes_book_updated_idx
             ON reading_notes(book_id, updated_at DESC);
           CREATE INDEX IF NOT EXISTS reading_notes_book_page_idx
@@ -58,7 +79,7 @@ async function database() {
 
 function fromRow(row: Record<string, unknown>): ReadingNote {
   return {
-    id: String(row.id), bookId: String(row.book_id), page: Number(row.page),
+    id: String(row.id), bookId: String(row.book_id), page: row.page == null ? null : Number(row.page),
     title: row.title == null ? null : String(row.title), content: String(row.content),
     createdAt: String(row.created_at), updatedAt: String(row.updated_at),
   };
@@ -110,10 +131,11 @@ export async function getReadingNotesAtPage(bookId: string, page: number): Promi
 }
 
 export async function createReadingNote(input: NewReadingNote): Promise<ReadingNote> {
-  const page = normalizePage(input.page);
+  const page = input.page === null ? null : normalizePage(input.page);
   const title = input.title?.trim() || null;
   const content = input.content.trim();
   if (!content) throw new Error('La nota no puede estar vacía.');
+  if (countWords(content) > MAX_READING_NOTE_WORDS) throw new Error(`La nota admite hasta ${MAX_READING_NOTE_WORDS} palabras.`);
   const now = new Date().toISOString();
   const id = createId();
   const db = await database();
@@ -132,6 +154,9 @@ export async function updateReadingNote(id: string, bookId: string, changes: Rea
   if (!content) throw new Error('La nota no puede estar vacía.');
   const existing = await getNoteById(id, bookId);
   if (!existing) throw new Error('No se encontró la nota que quieres editar.');
+  if (content !== existing.content.trim() && countWords(content) > MAX_READING_NOTE_WORDS) {
+    throw new Error(`La nota admite hasta ${MAX_READING_NOTE_WORDS} palabras.`);
+  }
   const previousUpdate = Date.parse(existing.updatedAt);
   const updatedAt = new Date(Math.max(Date.now(), Number.isFinite(previousUpdate) ? previousUpdate + 1 : 0)).toISOString();
   const db = await database();

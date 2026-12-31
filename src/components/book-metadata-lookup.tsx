@@ -5,21 +5,21 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Skeleton, SkeletonGroup, SkeletonLine } from '@/components/ui/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Surface } from '@/components/ui';
-import { lookupOpenLibraryIsbn, lookupOpenLibraryResult, normalizeIsbn, searchOpenLibrary,
-  type OpenLibraryMetadata, type OpenLibrarySearchResult } from '@/features/library/open-library';
+import { lookupCatalogIsbn, lookupCatalogResult, searchBookCatalog, type CatalogResult } from '@/features/library/book-catalog';
+import { catalogPageCount, normalizeIsbn, type OpenLibraryMetadata } from '@/features/library/open-library';
 import { useTheme } from '@/hooks/use-theme';
 import { Borders, Layout, Radii, Spacing, Typography } from '@/theme';
 
-export function BookMetadataLookup({ isbn, initialTitle, initialAuthor, disabled, onApply }: {
-  isbn: string | null; initialTitle: string; initialAuthor: string; disabled: boolean;
+export function BookMetadataLookup({ disabled, onApply }: {
+  disabled: boolean;
   onApply: (metadata: OpenLibraryMetadata, useCover: boolean) => void;
 }) {
   const theme = useTheme();
-  const [input, setInput] = useState(isbn ?? '');
-  const [mode, setMode] = useState<'isbn' | 'book'>('isbn');
-  const [title, setTitle] = useState(initialTitle);
-  const [author, setAuthor] = useState(initialAuthor);
-  const [results, setResults] = useState<OpenLibrarySearchResult[]>([]);
+  const [input, setInput] = useState('');
+  const [mode, setMode] = useState<'isbn' | 'book'>('book');
+  const [title, setTitle] = useState('');
+  const [author, setAuthor] = useState('');
+  const [results, setResults] = useState<CatalogResult[]>([]);
   const [candidate, setCandidate] = useState<OpenLibraryMetadata | null>(null);
   const [useCover, setUseCover] = useState(false);
   const [coverReady, setCoverReady] = useState(false);
@@ -44,7 +44,7 @@ export function BookMetadataLookup({ isbn, initialTitle, initialAuthor, disabled
     try {
       await lookup();
     } catch {
-      setMessage('No se pudo consultar Open Library. Comprueba tu conexión e inténtalo de nuevo.');
+      setMessage('No se pudo consultar el catálogo. Comprueba tu conexión e inténtalo de nuevo.');
     } finally {
       pending.current = false;
       setLoading(false);
@@ -55,34 +55,36 @@ export function BookMetadataLookup({ isbn, initialTitle, initialAuthor, disabled
     clearPreview();
     if (mode === 'book') {
       if (!title.trim() && !author.trim()) { setMessage('Introduce un título, un autor o ambos.'); return; }
-      const matches = await searchOpenLibrary(title, author);
+      const matches = await searchBookCatalog(title, author);
       setResults(matches);
-      if (!matches.length) setMessage('Open Library no encontró coincidencias. Prueba con otro título o autor.');
+      if (!matches.length) setMessage('La búsqueda no encontró coincidencias. Prueba con otro título o autor.');
       return;
     }
     const normalized = normalizeIsbn(input);
     if (!normalized) { setMessage('Introduce un ISBN-10 o ISBN-13 válido.'); return; }
-    const result = await lookupOpenLibraryIsbn(normalized);
+    const result = await lookupCatalogIsbn(normalized);
     setCandidate(result);
-    if (!result) setMessage('Open Library no encontró una edición para este ISBN.');
+    if (!result) setMessage('La búsqueda no encontró una edición para este ISBN.');
   });
 
-  const selectResult = (result: OpenLibrarySearchResult) => runLookup(async () => {
-    const metadata = await lookupOpenLibraryResult(result);
+  const selectResult = (result: CatalogResult) => runLookup(async () => {
+    const metadata = await lookupCatalogResult(result);
     setCandidate(metadata);
     if (!metadata) setMessage('No se pudieron recuperar los datos de este resultado.');
   });
 
   const inputStyle = [styles.input, { color: theme.text, backgroundColor: theme.backgroundSecondary, borderColor: theme.border }];
-  const editionDetails = candidate && [candidate.publisher, candidate.publicationDate, candidate.isbn && `ISBN ${candidate.isbn}`].filter(Boolean).join(' · ');
+  const pageCount = catalogPageCount(candidate?.pageCount);
+  const editionDetails = candidate && [candidate.publisher, candidate.publicationDate, pageCount && `${pageCount} págs.`,
+    candidate.isbn && `ISBN ${candidate.isbn}`].filter(Boolean).join(' · ');
 
   return <Surface variant="subtle" style={styles.section}>
     <ThemedText type="subtitle" accessibilityRole="header">Buscar metadatos</ThemedText>
     <View style={styles.search}>
-      <Button title="Por ISBN" size="small" variant={mode === 'isbn' ? 'secondary' : 'ghost'} disabled={busy}
-        accessibilityState={{ selected: mode === 'isbn' }} onPress={() => { setMode('isbn'); clearPreview(); }} />
       <Button title="Por título y autor" size="small" variant={mode === 'book' ? 'secondary' : 'ghost'} disabled={busy}
         accessibilityState={{ selected: mode === 'book' }} onPress={() => { setMode('book'); clearPreview(); }} />
+      <Button title="Por ISBN" size="small" variant={mode === 'isbn' ? 'secondary' : 'ghost'} disabled={busy}
+        accessibilityState={{ selected: mode === 'isbn' }} onPress={() => { setMode('isbn'); clearPreview(); }} />
     </View>
     <View style={styles.search}>
       {mode === 'isbn' ? <TextInput value={input} editable={!busy}
@@ -98,7 +100,7 @@ export function BookMetadataLookup({ isbn, initialTitle, initialAuthor, disabled
           accessibilityLabel="Autor para buscar" placeholder="Autor" placeholderTextColor={theme.textMuted}
           returnKeyType="search" maxLength={120} onSubmitEditing={() => void search()} style={inputStyle} />
       </>}
-      <Button title="Buscar en Open Library" variant="secondary" size="small" disabled={busy} accessibilityState={{ busy: loading }} onPress={() => void search()} />
+      <Button title="Buscar en catálogos" variant="secondary" size="small" disabled={busy} accessibilityState={{ busy: loading }} onPress={() => void search()} />
     </View>
     {message ? <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">{message}</ThemedText> : null}
     {loading && mode === 'book' && !results.length ? (
@@ -128,13 +130,13 @@ export function BookMetadataLookup({ isbn, initialTitle, initialAuthor, disabled
         <View style={styles.resultCopy}>
           <ThemedText type="smallBold">{result.title}</ThemedText>
           <ThemedText type="small" themeColor="textSecondary">
-            {[result.author, result.firstYear].filter(Boolean).join(' · ') || 'Open Library'}
+            {[result.author, result.firstYear, result.google ? 'Google Books' : 'Open Library'].filter(Boolean).join(' · ')}
           </ThemedText>
         </View>
       </Pressable>)}
     </View> : null}
     {candidate ? <View style={[styles.preview, { borderColor: theme.divider }]}>
-      <ThemedText type="smallBold" themeColor="accentSoft">Vista previa de Open Library</ThemedText>
+      <ThemedText type="smallBold" themeColor="accentSoft">Vista previa del catálogo</ThemedText>
       <ThemedText type="subtitle">{candidate.title}</ThemedText>
       {candidate.author ? <ThemedText themeColor="textSecondary">{candidate.author}</ThemedText> : null}
       {editionDetails ? <ThemedText type="small" themeColor="textMuted">{editionDetails}</ThemedText> : null}
@@ -143,7 +145,7 @@ export function BookMetadataLookup({ isbn, initialTitle, initialAuthor, disabled
       </ThemedText> : null}
       {candidate.description ? <ThemedText type="small" themeColor="textSecondary">{candidate.description}</ThemedText> : null}
       {candidate.coverUrl ? <View style={styles.coverRow}>
-        <Image key={candidate.coverUrl} source={candidate.coverUrl} accessibilityLabel="Portada de Open Library"
+        <Image key={candidate.coverUrl} source={candidate.coverUrl} accessibilityLabel="Portada del catálogo"
           style={styles.cover} contentFit="contain" onLoad={() => setCoverReady(true)} onError={() => { setCoverReady(false); setUseCover(false); }} />
         {coverReady ? <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: useCover, disabled }} disabled={disabled}
           onPress={() => setUseCover((value) => !value)} style={styles.coverOption}>

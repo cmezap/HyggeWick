@@ -1,4 +1,5 @@
 import { Directory, File, Paths } from 'expo-file-system';
+import { isGoogleCover } from './book-catalog';
 import * as LegacyFileSystem from 'expo-file-system/legacy';
 import {
   deleteBook,
@@ -22,10 +23,23 @@ export type ImportedDocument = {
   duplicate?: boolean;
 };
 
-/** Returns SQLite metadata, including entries whose managed PDF has gone missing. */
+// Share file reconciliation across tabs until the app goes into the background.
+// Do not retain the directory listing or cache SQL results here.
+let fileCheck: Promise<void> | undefined;
+
+export function invalidateLibraryFiles() {
+  fileCheck = undefined;
+}
+
 export async function getLibraryBooks(): Promise<Book[]> {
-  // This also performs the existing catalog recovery and reconciles missing files.
-  await listImportedDocuments();
+  if (!fileCheck) {
+    const check = listImportedDocuments().then(() => {});
+    fileCheck = check;
+    void check.catch(() => {
+      if (fileCheck === check) invalidateLibraryFiles();
+    });
+  }
+  await fileCheck;
   return getAllBooks();
 }
 
@@ -70,7 +84,7 @@ function registryFile() {
   return new File(libraryDirectory(), registryFileName);
 }
 
-function createId() {
+export function createId() {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (character) => {
     const random = Math.floor(Math.random() * 16);
     return (character === 'x' ? random : (random & 0x3) | 0x8).toString(16);
@@ -98,7 +112,7 @@ export async function storeBookCover(sourceUri: string, fileName: string): Promi
 }
 
 export async function downloadOpenLibraryCover(url: string): Promise<File> {
-  if (!/^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg\?default=false$/.test(url)) {
+  if (!/^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg\?default=false$/.test(url) && !isGoogleCover(url)) {
     throw new Error('La dirección de la portada no es válida.');
   }
   const directory = coversDirectory();
@@ -197,6 +211,7 @@ export async function listImportedDocuments(): Promise<ImportedDocument[]> {
   const documentsById = new Map<string, ImportedDocument>();
 
   for (const book of books) {
+    if (!book.filePath) continue;
     const file = filesByPath.get(book.filePath);
     if (!file?.exists) {
       if (book.status !== 'missing') await updateBookMetadata(book.id, { status: 'missing' });
@@ -252,6 +267,7 @@ export async function importPdf(sourceUri: string, originalName: string, reporte
     await listImportedDocuments();
     const existingBooks = await getAllBooks();
     for (const book of existingBooks) {
+      if (!book.filePath) continue;
       if (book.contentHash || book.status === 'missing') continue;
       const existingFile = new File(book.filePath);
       if (existingFile.exists) {
@@ -346,6 +362,10 @@ function describeImportException(error: unknown) {
 export async function removeImportedDocument(document: Pick<ImportedDocument, 'id'>) {
   const book = await getBookById(document.id);
   if (!book) return;
+  if (!book.filePath) {
+    await deleteBook(book.id);
+    return;
+  }
   const file = new File(book.filePath);
   try {
     // Check while this record still exists. A shared path must remain on disk.

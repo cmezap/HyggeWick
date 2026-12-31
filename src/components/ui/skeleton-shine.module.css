@@ -1,7 +1,7 @@
 .shine {
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent 15%, rgb(255 255 255 / 36%) 50%, transparent 85%);
+  background: linear-gradient(90deg, transparent 15%, rgb(241 219 255 / 19%) 50%, transparent 85%);
   animation: shimmer 1.4s linear infinite;
 }
 

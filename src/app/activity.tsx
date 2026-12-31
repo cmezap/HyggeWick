@@ -1,5 +1,6 @@
 import { LibrarySummary } from '@/features/duel/library-summary';
 import { Adventure, AdventureLoading } from '@/features/duel/adventure';
+import { ReadingActivityCalendar } from '@/components/reading-activity-calendar';
 import { loadProgress, type Progress } from '@/features/duel/repository';
 import { useAppViewport } from '@/components/app-viewport';
 import { useLocalSearchParams, usePathname, useRouter, type Href } from 'expo-router';
@@ -17,6 +18,7 @@ import { Button, ProgressBar, Surface } from '@/components/ui';
 import { useTheme } from '@/hooks/use-theme';
 import { useReadingRefresh } from '@/hooks/use-reading-refresh';
 import { getLibraryBooks } from '@/features/library/document-storage';
+import { rememberBook } from '@/features/library/book-detail-cache';
 import { formatReadingTime, getAllBooks, summarizeReadingProgress, type Book } from '@/features/library/book-repository';
 import { openBook as openLibraryBook } from '@/features/library/open-book';
 import { Layout, Radii, Spacing } from '@/theme';
@@ -58,6 +60,7 @@ export default function ActivityScreen() {
   const inProgress = books.filter((book) => book.readingState === 'reading');
   const completed = books.filter((book) => book.readingState === 'finished');
   const openDetails = (book: Book) => {
+    rememberBook(book);
     router.push({ pathname: '/book/[id]', params: { id: book.id } } as unknown as Href);
   };
 
@@ -84,6 +87,7 @@ export default function ActivityScreen() {
             setData(current => current && { ...current, goals: { ...current.goals, ...values } });
             closeGoals();
           }} />}
+          <ReadingActivityCalendar days={data.days} />
           <LibrarySummary data={data} wide={wide} overview={overview} favorites={books.filter(book => book.isFavorite).length} />
 
           <Surface variant="elevated" style={[styles.overviewCard, compactPortrait && { padding: Spacing.three }]}>

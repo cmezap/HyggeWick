@@ -2,18 +2,20 @@ import { getShelfItems, allTrophyIds, selectableShelfDecorationIds, shelfDecorat
 import type { Book } from './book-repository';
 import { compareShelfVolumes, seriesKey } from './shelf-series';
 
-export const shelfSectionKinds = ['stack', 'spine', 'cover', 'decoration'] as const;
+export const shelfSectionKinds = ['stack', 'spine', 'cover', 'decoration', 'spacer'] as const;
 export type ShelfSectionKind = typeof shelfSectionKinds[number];
 export type ShelfSectionKey = `section:${number}`;
 export type ShelfNodeKey = ShelfItemKey | ShelfSectionKey;
 export type ShelfSection = {
   key: ShelfSectionKey; kind: ShelfSectionKind; items: ShelfItemKey[]; series?: string; seriesLayout?: 'right-stack';
 };
-export type ShelfLayout = { order: ShelfNodeKey[]; sections: ShelfSection[] };
+export const shelfObjectSizes = [50, 75, 100] as const;
+export type ShelfObjectSize = typeof shelfObjectSizes[number];
+export type ShelfLayout = { order: ShelfNodeKey[]; sections: ShelfSection[]; objectSizes?: Partial<Record<ShelfDecorationId, ShelfObjectSize>> };
 export type ShelfDrop = { section: ShelfSectionKey | null; before?: ShelfNodeKey };
 
 export const shelfSectionLabels: Record<ShelfSectionKind, string> = {
-  stack: 'Apilados', spine: 'De lomo', cover: 'Portada', decoration: 'Decoración',
+  stack: 'Apilados', spine: 'De lomo', cover: 'Portada', decoration: 'Decoración', spacer: 'Espacio en blanco',
 };
 export const shelfStackLimit = 4;
 
@@ -48,6 +50,10 @@ export function parseShelfLayout(value: unknown): ShelfLayout | null {
       !shelfSectionKinds.includes(entry.kind) || !Array.isArray(entry.items)) continue;
     const key = entry.key as ShelfSectionKey;
     if (sections.has(key)) continue;
+    if (entry.kind === 'spacer') {
+      sections.set(key, { key, kind: 'spacer', items: [] });
+      continue;
+    }
     const items = (entry.items as unknown[]).filter((item): item is ShelfItemKey => {
       if (!isItemKey(item) || used.has(item) || (entry.kind === 'decoration' && item.startsWith('book:'))) return false;
       used.add(item);
@@ -68,7 +74,16 @@ export function parseShelfLayout(value: unknown): ShelfLayout | null {
     return true;
   });
   for (const key of sections.keys()) if (!used.has(key)) order.push(key);
-  return { order, sections: [...sections.values()] };
+  const objectSizes: NonNullable<ShelfLayout['objectSizes']> = {};
+  if ('objectSizes' in value && value.objectSizes && typeof value.objectSizes === 'object') {
+    const sizes = value.objectSizes as Record<string, unknown>;
+    for (const id of shelfDecorationIds) {
+      const size = sizes[id];
+      if (size === 50 || size === 75 || size === 100) objectSizes[id] = size;
+      else if (size === 25) objectSizes[id] = 50;
+    }
+  }
+  return { order, sections: [...sections.values()], ...(Object.keys(objectSizes).length && { objectSizes }) };
 }
 
 export function getCurrentShelfLayout(
@@ -80,6 +95,7 @@ export function getCurrentShelfLayout(
   const originalKeys = new Set<ShelfNodeKey>([...saved.order, ...saved.sections.flatMap(({ items }) => items)]);
   const visible = (key: ShelfNodeKey) => !key.startsWith('book:') || bookKeys.has(key);
   return {
+    ...saved,
     order: [...saved.order.filter(visible), ...[...bookKeys].filter((key) => !originalKeys.has(key))],
     sections: saved.sections.map((section) => ({ ...section, items: section.items.filter(visible) })),
   };
@@ -96,7 +112,7 @@ function removeEmptyDecorationSections(layout: ShelfLayout): ShelfLayout {
   const sections = layout.sections.filter(({ kind, items }) => kind !== 'decoration' || items.length > 0);
   if (sections.length === layout.sections.length) return layout;
   const sectionKeys = new Set(sections.map(({ key }) => key));
-  return { order: layout.order.filter((key) => !isSectionKey(key) || sectionKeys.has(key)), sections };
+  return { ...layout, order: layout.order.filter((key) => !isSectionKey(key) || sectionKeys.has(key)), sections };
 }
 
 export function moveShelfNode(layout: ShelfLayout, key: ShelfNodeKey, drop: ShelfDrop): ShelfLayout {
@@ -107,9 +123,11 @@ export function moveShelfNode(layout: ShelfLayout, key: ShelfNodeKey, drop: Shel
     return { ...layout, order: insert(order, key, drop.before) };
   }
   const destination = sections.find((section) => section.key === drop.section);
-  if (drop.section && (!destination || (destination.kind === 'decoration' && key.startsWith('book:')))) return layout;
+  if (drop.section && (!destination || destination.kind === 'spacer' ||
+    (destination.kind === 'decoration' && key.startsWith('book:')))) return layout;
   if (!order.includes(key) && !sections.some(({ items }) => items.includes(key))) return layout;
   return removeEmptyDecorationSections({
+    ...layout,
     order: destination ? order.filter((item) => item !== key) : insert(order, key, drop.before),
     sections: sections.map((section) => ({
       ...section,
@@ -123,7 +141,7 @@ export function moveShelfNode(layout: ShelfLayout, key: ShelfNodeKey, drop: Shel
 export function addShelfSection(layout: ShelfLayout, kind: ShelfSectionKind): { layout: ShelfLayout; key: ShelfSectionKey } {
   const next = layout.sections.reduce((max, section) => Math.max(max, Number(section.key.slice(8))), 0) + 1;
   const key: ShelfSectionKey = `section:${next}`;
-  return { key, layout: { order: [...layout.order, key], sections: [...layout.sections, { key, kind, items: [] }] } };
+  return { key, layout: { ...layout, order: [...layout.order, key], sections: [...layout.sections, { key, kind, items: [] }] } };
 }
 
 export function shelfSeriesCoverIndex(bookCount: number): number {
@@ -150,6 +168,7 @@ export function groupShelfSeries(
   else order.push(...current.items.filter((item) => item.startsWith('book:') && !membersByKey.has(item)));
 
   return {
+    ...layout,
     order,
     sections: updated.layout.sections.map((section) => {
       const remaining = section.items.filter((item) => !membersByKey.has(item));
@@ -164,6 +183,7 @@ export function deleteShelfSection(layout: ShelfLayout, key: ShelfSectionKey): S
   const section = layout.sections.find((item) => item.key === key);
   if (!section) return layout;
   return {
+    ...layout,
     order: [...layout.order.filter((item) => item !== key), ...section.items],
     sections: layout.sections.filter((item) => item !== section),
   };
@@ -187,12 +207,15 @@ export function addShelfDecorations(layout: ShelfLayout, ids: readonly ShelfDeco
 
 export function removeShelfDecoration(layout: ShelfLayout, id: ShelfDecorationId): ShelfLayout {
   const key: ShelfItemKey = `decor:${id}`;
+  const objectSizes = { ...layout.objectSizes };
+  delete objectSizes[id];
   return removeEmptyDecorationSections({
+    ...layout, objectSizes,
     order: layout.order.filter((item) => item !== key),
     sections: layout.sections.map((section) => ({ ...section, items: section.items.filter((item) => item !== key) })),
   });
 }
 
-export function sectionPresentation(kind: ShelfSectionKind): ShelfPresentation {
+export function sectionPresentation(kind: Exclude<ShelfSectionKind, 'spacer'>): ShelfPresentation {
   return kind === 'decoration' ? 'spine' : kind;
 }

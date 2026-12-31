@@ -24,7 +24,7 @@ export function Skeleton({ style }: BlockProps) {
   );
 }
 
-// Keep the full line box in the layout, with the gray bar centered on the text.
+// Keep the full line box in the layout, with the bar centered on the text.
 export function SkeletonLine({ width = '100%', height = Typography.label.lineHeight }: {
   width?: ViewStyle['width']; height?: number;
 }) {

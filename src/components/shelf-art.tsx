@@ -202,10 +202,10 @@ function SpineOrnament({ accent, horizontal, trailing = false }: { accent: strin
   );
 }
 
-export function ShelfBookArt({ cell, artworkOverlay }: { cell: Extract<ShelfRailCell, { book: unknown }>; artworkOverlay?: ReactNode }) {
+export function ShelfBookArt({ cell, artworkOverlay, sizeScale = 1 }: { sizeScale?: number; cell: Extract<ShelfRailCell, { book: unknown }>; artworkOverlay?: ReactNode }) {
   const { book, width, height, presentation } = cell;
   if (presentation === 'cover') {
-    return <BookCover textScale={shelfTextScale} book={book} favorite={book.isFavorite} artworkOverlay={artworkOverlay} style={{ width, height }} />;
+    return <BookCover textScale={shelfTextScale * sizeScale} book={book} favorite={book.isFavorite} artworkOverlay={artworkOverlay} style={{ width, height }} />;
   }
 
   const series = seriesKey(cell.series ?? book.series);
@@ -245,11 +245,11 @@ export function ShelfBookArt({ cell, artworkOverlay }: { cell: Extract<ShelfRail
           transform: [{ rotate: horizontal ? '0deg' : '90deg' }],
         },
       ]}>
-        <ThemedText accessible={false} numberOfLines={1} maxFontSizeMultiplier={1.15} style={[styles.spineText, styles.spineTitle]}>
+        <ThemedText accessible={false} numberOfLines={1} maxFontSizeMultiplier={1.15} style={[styles.spineText, styles.spineTitle, { fontSize: 11 * shelfTextScale * sizeScale, lineHeight: 13 * shelfTextScale * sizeScale }]}>
           {title}
         </ThemedText>
         {authorLabel ? (
-          <ThemedText accessible={false} numberOfLines={1} maxFontSizeMultiplier={1.15} style={[styles.spineText, styles.spineAuthor]}>
+          <ThemedText accessible={false} numberOfLines={1} maxFontSizeMultiplier={1.15} style={[styles.spineText, styles.spineAuthor, { fontSize: 8 * shelfTextScale * sizeScale, lineHeight: 10 * shelfTextScale * sizeScale }]}>
             {authorLabel}
           </ThemedText>
         ) : null}

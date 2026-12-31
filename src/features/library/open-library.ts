@@ -6,8 +6,8 @@ const cache = new Map<string, Promise<unknown>>();
 let queue: Promise<void> = Promise.resolve();
 let nextRequestAt = 0;
 
-function request<T>(path: string): Promise<T | null> {
-  const cached = cache.get(path);
+function request<T>(path: string, contact?: string, cacheable = true): Promise<T | null> {
+  const cached = cacheable ? cache.get(path) : undefined;
   if (cached) return cached as Promise<T | null>;
   const pending = queue.then(async () => {
     const delay = nextRequestAt - Date.now();
@@ -16,7 +16,10 @@ function request<T>(path: string): Promise<T | null> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 9000);
     try {
-      const response = await fetch(baseUrl + path, { signal: controller.signal });
+      const response = await fetch(baseUrl + path, {
+        signal: controller.signal,
+        headers: contact ? { 'User-Agent': 'HyggeWick (' + contact + ')' } : undefined,
+      });
       if (response.status === 404) return null;
       if (!response.ok) throw new Error('Open Library no está disponible en este momento.');
       return (await response.json()) as T;
@@ -25,6 +28,7 @@ function request<T>(path: string): Promise<T | null> {
     }
   });
   queue = pending.then(() => undefined, () => undefined);
+  if (!cacheable) return pending;
   cache.set(path, pending);
   if (cache.size > 64) {
     const oldest = cache.keys().next().value;
@@ -53,7 +57,7 @@ type Edition = {
   title?: string; authors?: Reference[]; works?: Reference[]; languages?: Reference[];
   covers?: number[]; publishers?: string[]; publish_date?: string;
   description?: string | { value?: string }; subjects?: string[];
-  isbn_10?: string[]; isbn_13?: string[];
+  isbn_10?: string[]; isbn_13?: string[]; number_of_pages?: number;
 };
 type Work = { key: string; title?: string; covers?: number[]; subjects?: string[];
   description?: Edition['description']; authors?: { author: Reference }[] };
@@ -62,7 +66,10 @@ type Author = { key: string; name?: string; alternate_names?: string[] };
 export type OpenLibraryMetadata = {
   isbn: string | null; title: string; author: string; description: string; genre: string; language: string;
   publisher: string; publicationDate: string; authorId: string | null; workKey: string | null; coverUrl: string | null;
+  pageCount?: number | null;
 };
+export const catalogPageCount = (value: unknown) =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
 export type AuthorWork = { key: string; title: string; url: string; coverUrl: string | null };
 export type OpenLibrarySearchResult = {
   workKey: string; editionKey: string | null; title: string; author: string;
@@ -102,12 +109,12 @@ export async function lookupOpenLibraryIsbn(isbn: string): Promise<OpenLibraryMe
   return loadMetadata(edition, isbn);
 }
 
-export async function searchOpenLibrary(title: string, author: string): Promise<OpenLibrarySearchResult[]> {
+export async function searchOpenLibrary(title: string, author: string, contact?: string, cacheable = true): Promise<OpenLibrarySearchResult[]> {
   const filters = [title.trim() && `title=${encodeURIComponent(title.trim())}`,
     author.trim() && `author=${encodeURIComponent(author.trim())}`].filter(Boolean);
   if (!filters.length) return [];
   const fields = 'key,title,author_name,author_key,first_publish_year,cover_i,editions,editions.key,editions.title,editions.cover_i';
-  const response = await request<{ docs: SearchDocument[] }>(`/search.json?${filters.join('&')}&lang=es&limit=8&fields=${fields}`);
+  const response = await request<{ docs: SearchDocument[] }>(`/search.json?${filters.join('&')}&lang=es&limit=8&fields=${fields}`, contact, cacheable);
   const results = new Map<string, OpenLibrarySearchResult>();
   for (const doc of response?.docs ?? []) {
     const workKey = /^OL\d+W$/.test(doc.key) ? `/works/${doc.key}` : doc.key;
@@ -147,6 +154,7 @@ async function loadMetadata(edition: Edition, isbn: string | null, result?: Open
     genre: (edition.subjects ?? work?.subjects)?.slice(0, 2).join(', ') ?? '',
     language: languages[code] ?? code, publisher: edition.publishers?.join(', ') ?? '',
     publicationDate: edition.publish_date ?? '', coverUrl: cover(edition.covers) ?? (result && !result.editionKey ? result.coverUrl : null),
+    pageCount: catalogPageCount(edition.number_of_pages),
   };
 }
 

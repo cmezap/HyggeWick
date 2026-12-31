@@ -37,6 +37,7 @@ type Props = {
   layout: ShelfLayout;
   viewportWidth: number;
   compact: boolean;
+  sizeScale?: number;
   index: number;
   last: boolean;
   cabinetDecorations: readonly CabinetDecorationId[];
@@ -44,30 +45,31 @@ type Props = {
   editing?: ShelfEdit;
   onOpen: (book: Book) => void;
   onEdit: () => void;
+  onManageBooks?: () => void;
   onMove: (key: ShelfNodeKey, drop: ShelfDrop) => void;
   onOptions: (anchor: ShelfAnchor, book?: Book) => void;
   onAddSection: (anchor: ShelfAnchor) => void;
   onDecorationOptions: (id: ShelfDecorationId, anchor: ShelfAnchor) => void;
 };
 
-export function shelfDimensions(viewportWidth: number, compact: boolean) {
+export function shelfDimensions(viewportWidth: number, compact: boolean, sizeScale = 1) {
   const postWidth = compact ? 14 : 22;
   const railInset = postWidth + (compact ? Spacing.two : Spacing.two + Spacing.one);
   const railWidth = Math.max(1, viewportWidth - railInset * 2);
-  return { postWidth, railInset, railWidth, coverWidth: compact ? 88 : 112 };
+  return { postWidth, railInset, railWidth, coverWidth: (compact ? 88 : 112) * sizeScale };
 }
 
-type ShelfSize = { compact: boolean; viewportWidth: number };
+type ShelfSize = { compact: boolean; viewportWidth: number; sizeScale?: number };
 
-export function ShelfSkeleton({ compact, viewportWidth, first = true, rows = 2 }: ShelfSize & {
+export function ShelfSkeleton({ compact, viewportWidth, sizeScale = 1, first = true, rows = 2 }: ShelfSize & {
   first?: boolean; rows?: number;
 }) {
-  const { railInset, railWidth, coverWidth } = shelfDimensions(viewportWidth, compact);
+  const { railInset, railWidth, coverWidth } = shelfDimensions(viewportWidth, compact, sizeScale);
   return <SkeletonGroup label="Cargando estantes">
     {first && <View style={{ height: (compact ? Spacing.five + Spacing.two : Spacing.six) - Spacing.half }} />}
     {Array.from({ length: rows }, (_, row) => (
       <View key={row} style={[styles.shelf, { paddingHorizontal: railInset }]}>
-        <View style={{ height: Layout.minimumTouchTarget }} />
+        <View style={{ height: styles.heading.minHeight }} />
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, overflow: 'hidden',
           height: Math.round(coverWidth * 1.65), paddingLeft: Spacing.two, marginBottom: 6 + shelfDecorationOffset }}>
           {Array.from({ length: Math.ceil(railWidth / coverWidth) }, (_, index) => (
@@ -110,15 +112,15 @@ export function ShelfReveal({ pending, children, ...size }: PropsWithChildren<Sh
 }
 
 export function LibraryShelfRow({
-  shelf, books, layout, viewportWidth, compact, index, last, cabinetDecorations, snapshot, editing, onOpen, onEdit, onMove, onOptions, onAddSection, onDecorationOptions,
+  shelf, books, layout, viewportWidth, compact, sizeScale = 1, index, last, cabinetDecorations, snapshot, editing, onOpen, onEdit, onManageBooks, onMove, onOptions, onAddSection, onDecorationOptions,
 }: Props) {
   const theme = Colors.dark;
-  const { postWidth, railInset, railWidth, coverWidth } = shelfDimensions(viewportWidth, compact);
+  const { postWidth, railInset, railWidth, coverWidth } = shelfDimensions(viewportWidth, compact, sizeScale);
   const isEditing = Boolean(editing);
   const visibleBooks = editing ? books : shelf.books;
   const geometry = useMemo(
-    () => snapshot ?? measureShelfRail(layout, books, visibleBooks, coverWidth, isEditing),
-    [snapshot, layout, books, visibleBooks, coverWidth, isEditing],
+    () => snapshot ?? measureShelfRail(layout, books, visibleBooks, coverWidth, isEditing, sizeScale),
+    [snapshot, layout, books, visibleBooks, coverWidth, isEditing, sizeScale],
   );
   const { cells, root, panels, series, height } = geometry;
   const contentWidth = snapshot ? railWidth : Math.max(railWidth, geometry.width + Layout.standardTouchTarget + Spacing.two);
@@ -188,7 +190,7 @@ export function LibraryShelfRow({
           }}
           style={styles.heading}
         >
-          <ThemedText type="smallBold" numberOfLines={1} style={styles.headingName}>{shelf.name}</ThemedText>
+          {!!shelf.name && <ThemedText type="smallBold" numberOfLines={1} style={styles.headingName}>{shelf.name}</ThemedText>}
           <ThemedText type="small" themeColor="textMuted" numberOfLines={1} style={Typography.caption}>
             {visibleBooks.length} {visibleBooks.length === 1 ? 'libro' : 'libros'}
           </ThemedText>
@@ -207,7 +209,10 @@ export function LibraryShelfRow({
                 icon={<SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }}
                   size={18} tintColor={theme.textSecondary} accessible={false} />} />
             </>
-          ) : null}
+          ) : onManageBooks ? <IconButton variant="subtle" accessibilityLabel={`Elegir libros para ${shelf.name || 'este estante'}`}
+            onPress={onManageBooks} style={styles.editAction}
+            icon={<SymbolView name={{ ios: 'books.vertical', android: 'library_add', web: 'library_add' }}
+              size={19} tintColor={theme.accentLavender} accessible={false} />} /> : null}
         </View>
       </View>
       <View>
@@ -233,7 +238,7 @@ export function LibraryShelfRow({
               <ShelfDropHighlight id={panel.key} rail={rail} style={panel.kind === 'decoration'
                 ? [styles.decorationDropMarker, { backgroundColor: theme.accent }]
                 : [styles.panel, { borderWidth: Borders.selected, borderColor: theme.accent }]} />
-              <View style={styles.panelHeader}>
+              <View style={[styles.panelHeader, panel.kind === 'spacer' && styles.spacerHeader]}>
                 <ThemedText type="smallBold" themeColor="textSecondary" numberOfLines={1} style={styles.sectionTitle}>{label}</ThemedText>
               </View>
                   <ShelfRailNode id={panel.key} x={0} y={0} dragOrigin={{ x: panel.x, y: 0 }} rail={rail} moves style={styles.sectionHandle} layer={1}>
@@ -290,7 +295,8 @@ export function LibraryShelfRow({
                   accessibilityLabel={shelfDecorationArt[cell.decoration].label}
                   accessibilityActions={isEditing ? [
                     { name: 'main', label: 'Mover a la repisa principal' },
-                    ...panels.map(({ key, kind }, index) => ({ name: key, label: `Mover a ${shelfSectionLabels[kind]} ${index + 1}` })),
+                    ...panels.filter(({ kind }) => kind !== 'spacer')
+                      .map(({ key, kind }, index) => ({ name: key, label: `Mover a ${shelfSectionLabels[kind]} ${index + 1}` })),
                   ] : undefined}
                   onAccessibilityAction={({ nativeEvent }) => { if (isEditing && !saving) moveCell(cell, nativeEvent.actionName); }}
                   style={styles.object}
@@ -309,17 +315,17 @@ export function LibraryShelfRow({
                   accessibilityLabel={cell.book.title}
                   accessibilityActions={[
                     { name: 'main', label: 'Mover a la repisa principal' },
-                    ...panels.filter(({ kind }) => kind !== 'decoration')
+                    ...panels.filter(({ kind }) => kind !== 'decoration' && kind !== 'spacer')
                       .map(({ key, kind }, index) => ({ name: key, label: `Mover a ${shelfSectionLabels[kind]} ${index + 1}` })),
                   ]}
                   onAccessibilityAction={({ nativeEvent }) => { if (!saving) moveCell(cell, nativeEvent.actionName); }}
                   style={styles.object}
                 >
-                  <ShelfBookArt cell={cell} artworkOverlay={artworkOverlay} />
+                  <ShelfBookArt sizeScale={sizeScale} cell={cell} artworkOverlay={artworkOverlay} />
                 </View>
               ) : (
                 <ShelfObjectButton label={`Abrir ${cell.book.title}`} onPress={() => onOpen(cell.book)} onHold={(anchor) => onOptions(anchor, cell.book)}>
-                  <ShelfBookArt cell={cell} artworkOverlay={artworkOverlay} />
+                  <ShelfBookArt sizeScale={sizeScale} cell={cell} artworkOverlay={artworkOverlay} />
                 </ShelfObjectButton>
               )}
             </ShelfRailNode>
@@ -332,7 +338,7 @@ export function LibraryShelfRow({
           ref={addAnchor}
           collapsable={false}
           accessibilityRole="button"
-          accessibilityLabel={`Añadir subsección en ${shelf.name}`}
+          accessibilityLabel={`Añadir subsección en ${shelf.name || 'este estante'}`}
           disabled={saving}
           onPress={() => { if (addAnchor.current) onAddSection(addAnchor.current); }}
           style={[styles.add, { left: addButtonX }]}
@@ -392,6 +398,7 @@ const styles = StyleSheet.create({
     height: Borders.selected, borderRadius: Radii.pill,
   },
   panelHeader: { height: shelfSectionHeaderHeight, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.five },
+  spacerHeader: { marginTop: shelfSectionHeaderHeight, paddingHorizontal: Spacing.one },
   sectionTitle: { ...Typography.caption, maxWidth: '100%' },
   sectionHandle: { width: 32, height: shelfSectionHeaderHeight, alignItems: 'center', justifyContent: 'center' },
   sectionActions: { position: 'absolute', right: 0, top: 0, flexDirection: 'row' },

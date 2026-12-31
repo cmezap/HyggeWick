@@ -4,26 +4,32 @@ import { useReducedMotion } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, IconButton } from '@/components/ui';
+import { WordLimitCount } from '@/components/word-limit-count';
 import { useTheme } from '@/hooks/use-theme';
 import { Borders, Radii, Spacing } from '@/theme';
 import type { ReadingNote } from '@/features/library/reading-note-repository';
+import { countWords, limitWordEdit, MAX_READING_NOTE_WORDS } from '@/features/library/book-text-limits';
 
-export function ReadingNoteEditor({ visible, bookTitle, page, note, initialContent, onClose, onSave }: {
+export function ReadingNoteEditor({ visible, bookTitle, page, note, initialContent, onClose, onSave, kind = 'note' }: {
   visible: boolean;
   bookTitle: string;
-  page: number;
+  page: number | null;
+  kind?: 'note' | 'quote';
   note?: ReadingNote | null;
   initialContent?: string;
   onClose: () => void;
   onSave: (input: { title: string; content: string }) => Promise<void>;
 }) {
   const theme = useTheme();
+  const quote = kind === 'quote';
   const reduceMotion = useReducedMotion();
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [originalTitle, setOriginalTitle] = useState('');
   const [originalContent, setOriginalContent] = useState('');
   const [saving, setSaving] = useState(false);
+  const words = quote ? 0 : countWords(content);
+  const overLimit = !quote && words > MAX_READING_NOTE_WORDS && (!note || content.trim() !== originalContent.trim());
 
   useEffect(() => {
     if (!visible) return;
@@ -38,7 +44,7 @@ export function ReadingNoteEditor({ visible, bookTitle, page, note, initialConte
   const requestClose = () => {
     if (saving) return;
     if (title !== originalTitle || content !== originalContent) {
-      Alert.alert('Descartar cambios', 'Hay cambios sin guardar en esta nota.', [
+      Alert.alert('Descartar cambios', 'Hay cambios sin guardar.', [
         { text: 'Seguir escribiendo', style: 'cancel' },
         { text: 'Descartar', style: 'destructive', onPress: onClose },
       ]);
@@ -46,16 +52,20 @@ export function ReadingNoteEditor({ visible, bookTitle, page, note, initialConte
   };
 
   const save = async () => {
+    if (overLimit) {
+      Alert.alert(`La nota admite hasta ${MAX_READING_NOTE_WORDS} palabras.`, 'Acorta el texto para guardar.');
+      return;
+    }
     if (!content.trim()) {
-      Alert.alert('Añade una reflexión', 'Escribe algo antes de guardar la nota.');
+      Alert.alert('Escribe algo antes de guardar.');
       return;
     }
     setSaving(true);
     try {
       await onSave({ title: title.trim(), content: content.trim() });
-      Alert.alert(note ? 'Nota actualizada' : 'Nota guardada', 'La encontrarás en la ficha de este libro.');
+      Alert.alert(quote ? 'Frase guardada' : note ? 'Nota actualizada' : 'Nota guardada');
     } catch {
-      Alert.alert('No se pudo guardar la nota', 'Conservamos el texto en este formulario. Inténtalo de nuevo.');
+      Alert.alert('No se pudo guardar', 'Conservamos el texto en este formulario. Inténtalo de nuevo.');
     } finally {
       setSaving(false);
     }
@@ -67,25 +77,26 @@ export function ReadingNoteEditor({ visible, bookTitle, page, note, initialConte
       <View style={[styles.noteModal, { backgroundColor: theme.surface, borderColor: theme.border }]}>
         <View style={styles.modalHeading}>
           <View style={styles.modalTitleGroup}>
-            <ThemedText type="subtitle">{note ? 'Editar reflexión' : 'Una nota al margen'}</ThemedText>
-            <ThemedText type="small" themeColor="textMuted" numberOfLines={1}>{bookTitle} · Página {page}</ThemedText>
+            <ThemedText type="subtitle">{quote ? 'Nueva frase' : note ? 'Editar nota' : 'Nueva nota'}</ThemedText>
+            <ThemedText type="small" themeColor="textMuted" numberOfLines={1}>{bookTitle}{page !== null ? ` · Página ${page}` : ''}</ThemedText>
           </View>
           <IconButton accessibilityLabel="Cerrar editor" variant="subtle" disabled={saving} onPress={requestClose}
             icon={<ThemedText type="subtitle" themeColor="textSecondary">×</ThemedText>} />
         </View>
         <ScrollView style={styles.formScroll} contentContainerStyle={styles.formContent}
           keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <TextInput accessibilityLabel="Título opcional de la nota" value={title} onChangeText={setTitle}
+          {!quote && <TextInput accessibilityLabel="Título opcional de la nota" value={title} onChangeText={setTitle}
             placeholder="Un título para volver a esta idea…" placeholderTextColor={theme.textMuted}
             maxLength={120} returnKeyType="next"
-            style={[styles.titleInput, { color: theme.text, backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]} />
-          <TextInput accessibilityLabel="Contenido de la nota" value={content} onChangeText={setContent}
-            placeholder="¿Qué te dejó esta página? Escribe aquí tu reflexión…" placeholderTextColor={theme.textMuted}
+            style={[styles.titleInput, { color: theme.text, backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]} />}
+          <TextInput accessibilityLabel={quote ? 'Texto de la frase' : 'Contenido de la nota'} value={content}
+            onChangeText={value => setContent(previous => quote ? value : limitWordEdit(previous, value, MAX_READING_NOTE_WORDS))}
+            placeholder={quote ? 'Escribe la frase que quieres guardar' : 'Escribe aquí tu reflexión…'} placeholderTextColor={theme.textMuted}
             multiline textAlignVertical="top" scrollEnabled style={[styles.contentInput, { color: theme.text, backgroundColor: theme.backgroundSecondary, borderColor: theme.border }]} />
-          <ThemedText type="small" themeColor="textMuted">Tu reflexión queda guardada junto a esta página.</ThemedText>
+          {!quote && <WordLimitCount words={words} limit={MAX_READING_NOTE_WORDS} />}
           <View style={styles.modalActions}>
             <Button title="Cancelar" variant="ghost" disabled={saving} onPress={requestClose} />
-            <Button title={note ? 'Guardar cambios' : 'Guardar nota'} loading={saving} disabled={saving} onPress={() => void save()} />
+            <Button title={quote ? 'Guardar frase' : note ? 'Guardar cambios' : 'Guardar nota'} loading={saving} disabled={saving} onPress={() => void save()} />
           </View>
         </ScrollView>
       </View>

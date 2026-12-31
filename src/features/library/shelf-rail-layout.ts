@@ -20,7 +20,7 @@ type HitCell = Pick<ShelfRailCell, 'key' | 'section' | 'x' | 'y' | 'width' | 'he
 export type ShelfRailHitboxes = Omit<ShelfRailGeometry, 'cells' | 'series'> & { cells: HitCell[] };
 
 const gap = 6;
-const bookDecorationGapReduction = gap * 0.15;
+const bookDecorationGap = gap * 0.85;
 const inset = 8;
 const stackHeight = 36 * shelfScale;
 const stackWidthStep = gap * shelfScale;
@@ -34,7 +34,7 @@ function hash(value: string) {
 }
 
 export function measureShelfRail(
-  layout: ShelfLayout, books: readonly Book[], visibleBooks: readonly Book[], baseCoverWidth: number, editing: boolean,
+  layout: ShelfLayout, books: readonly Book[], visibleBooks: readonly Book[], baseCoverWidth: number, editing: boolean, sizeScale = 1,
 ): ShelfRailGeometry {
   const allBooks = new Map(books.map((book) => [`book:${book.id}`, book]));
   const visible = new Set(visibleBooks.map(({ id }) => id));
@@ -52,7 +52,6 @@ export function measureShelfRail(
   const coverWidth = baseCoverWidth * shelfScale;
   const bottom = (editing ? shelfSectionHeaderHeight : grouped.size ? 24 : 0) + Math.round(coverWidth * 1.65);
   const height = bottom + gap + shelfDecorationOffset;
-  const decorationWidth = Math.round(Math.round(coverWidth * 0.76) * 1.4);
   const stackWidth = Math.round((Math.round(baseCoverWidth * 1.15) + inset * 2) * 1.08 * shelfScale);
   const cells: ShelfRailCell[] = [];
   const panels: ShelfRailPanel[] = [];
@@ -61,27 +60,37 @@ export function measureShelfRail(
   const firstBook = layout.order.find((key) => allBooks.has(key));
   const sections = new Map(layout.sections.map((section) => [section.key, section]));
   let x = inset;
+  let afterSpacer = false;
 
-  function spaceAfterPreviousCell(decoration: boolean) {
+  function spaceAfterPreviousCell(decoration?: ShelfDecorationId) {
     const previous = cells.at(-1);
-    if (previous && ('decoration' in previous) !== decoration) x -= bookDecorationGapReduction;
+    const previousDecoration = previous && 'decoration' in previous ? previous.decoration : undefined;
+    if (!afterSpacer && previous && Boolean(previousDecoration) !== Boolean(decoration)) {
+      const ornament = decoration ?? previousDecoration;
+      const fullSize = ornament && layout.objectSizes?.[ornament] === 100;
+      x -= gap - bookDecorationGap * (fullSize ? 0.6 : 0.8);
+    }
+    afterSpacer = false;
   }
 
   function addCell(key: ShelfItemKey, section: ShelfSectionKey | null, presentation: ShelfPresentation, series?: string): number {
     const book = allBooks.get(key);
     if (!book) {
       if (!key.startsWith('decor:')) return 0;
-      spaceAfterPreviousCell(true);
+      const decoration = key.slice(6) as ShelfDecorationId;
+      const size = layout.objectSizes?.[decoration] ?? 75;
+      const decorationWidth = Math.round(coverWidth * 1.5 * size / 100);
+      spaceAfterPreviousCell(decoration);
       cells.push({
-        key, section, decoration: key.slice(6) as ShelfDecorationId, x, y: bottom + shelfDecorationOffset - decorationWidth,
+        key, section, decoration, x, y: bottom + shelfDecorationOffset - decorationWidth,
         width: decorationWidth, height: decorationWidth, columnX: x, columnWidth: decorationWidth,
       });
       return decorationWidth;
     }
     if (!visible.has(book.id)) return 0;
-    spaceAfterPreviousCell(false);
+    spaceAfterPreviousCell();
     const seed = hash(book.id);
-    const width = Math.round(presentation === 'cover' ? coverWidth : (36 + (seed % 5) * 3) * shelfScale);
+    const width = Math.round(presentation === 'cover' ? coverWidth : (36 + (seed % 5) * 3) * shelfScale * sizeScale);
     const bookHeight = presentation === 'cover'
       ? Math.round(coverWidth * 1.5)
       : Math.round(coverWidth * (1.40 + ((seed >>> 3) % 5) * 0.03));
@@ -100,6 +109,16 @@ export function measureShelfRail(
     }
     const section = sections.get(key);
     if (!section) continue;
+    if (section.kind === 'spacer') {
+      const width = Math.round(coverWidth);
+      if (editing) {
+        root.push({ key, x, width });
+        panels.push({ key, kind: section.kind, x, width });
+      }
+      x += width + gap;
+      afterSpacer = true;
+      continue;
+    }
     const source = section.items.filter((item) => !item.startsWith('book:') || visible.has(item.slice(5)));
     if (!editing && source.length === 0) continue;
     const seriesBooks = section.series ? section.items.filter((item) => allBooks.has(item)) : [];
@@ -116,7 +135,7 @@ export function measureShelfRail(
           if (book) pile.push({ key: bookKey, book });
         }
         if (!pile.length) continue;
-        spaceAfterPreviousCell(false);
+        spaceAfterPreviousCell();
         const columnWidth = stackWidth + Math.round((pile.length - 1) * stackWidthStep);
         pile.forEach(({ key: bookKey, book }, level) => {
           const width = stackWidth + Math.round(level * stackWidthStep);
@@ -161,6 +180,8 @@ export function findShelfDrop(
   if (!movingSection) {
     for (const panel of geometry.panels) {
       if (x < panel.x || x > panel.x + panel.width) continue;
+      // A spacer is a position in the rail, never a container for other items.
+      if (panel.kind === 'spacer') break;
       if (panel.kind === 'decoration' && key.startsWith('book:')) return null;
       for (const cell of geometry.cells) {
         if (cell.section !== panel.key || cell.key === key) continue;

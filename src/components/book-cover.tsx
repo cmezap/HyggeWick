@@ -109,8 +109,8 @@ function CoverArtwork({ textScale = 1, book, style, favorite = false, artworkOve
   const showCustomImage = hasCustomCover && !customFailed;
   const author = book.author?.trim() ?? '';
   const authorCharacters = Array.from(author);
-  const authorLimit = compact ? 14 : 22;
-  const coverAuthor = !showCustomImage && authorCharacters.length > authorLimit
+  const authorLimit = showCustomImage ? (compact ? 15 : 22) : (compact ? 16 : 25);
+  const coverAuthor = authorCharacters.length > authorLimit
     ? `${authorCharacters.slice(0, authorLimit - 1).join('').trimEnd()}…` : author;
   const showDefaultImage = !showCustomImage && !defaultFailed;
   const showGradientFallback = !showCustomImage && defaultFailed;
@@ -237,7 +237,7 @@ function CoverArtwork({ textScale = 1, book, style, favorite = false, artworkOve
           </View>
 
           {/* Zone 3 — Author anchored at ~75% from top (25% from bottom) */}
-          <View pointerEvents="none" style={[styles.authorZone, !showCustomImage && styles.defaultAuthorZone]}>
+          <View pointerEvents="none" style={[styles.authorZone, showCustomImage ? styles.customAuthorZone : styles.defaultAuthorZone]}>
             {book.series || book.volumeNumber ? (
               <ThemedText numberOfLines={1} style={[styles.series, { fontSize: 6 * textScale, lineHeight: 8 * textScale, color: `${palette.accent}CC` }]}>
                 {[book.series, book.volumeNumber ? `VOL. ${book.volumeNumber}` : null].filter(Boolean).join(' · ')}
@@ -341,6 +341,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   defaultAuthorZone: { left: '14%', right: '12%' },
+  customAuthorZone: { left: '16%', right: '16%' },
   series: { maxWidth: '100%', letterSpacing: 0.35, textAlign: 'center' },
   author: {
     maxWidth: '100%',

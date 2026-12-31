@@ -4,6 +4,7 @@ import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
 import { ThemedText } from '@/components/themed-text';
+import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui';
 import { lookupAuthorWorks, type AuthorWork } from '@/features/library/open-library';
 import { useTheme } from '@/hooks/use-theme';
@@ -34,7 +35,11 @@ export function RelatedAuthorBooks({ author, authorId, title, workKey, language 
     {error ? <>
       <ThemedText type="small" themeColor="textMuted">No se pudieron cargar las sugerencias de Open Library.</ThemedText>
       <Button title="Reintentar" variant="secondary" size="small" onPress={() => setAttempt((value) => value + 1)} style={styles.retry} />
-    </> : !works ? <ThemedText type="small" accessibilityLiveRegion="polite" themeColor="textMuted">Buscando obras en Open Library…</ThemedText>
+    </> : !works ? <SkeletonGroup label="Buscando obras del mismo autor" style={styles.grid}>
+      {[0, 1, 2].map(index => <View key={index} style={[styles.card, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
+        <Skeleton style={styles.cover} />
+      </View>)}
+    </SkeletonGroup>
       : works.length ? <>
         <View style={styles.grid}>
           {works.map((work) => <Pressable key={work.key} accessibilityRole="link"

@@ -13,6 +13,7 @@ import { Spacing } from '@/theme';
 const plotTop = 28;
 const plotHeight = 108;
 const plotBottom = plotTop + plotHeight;
+export const constellationHeight = plotBottom + 34;
 const axisWidth = 46;
 const goldStar = require('../../assets/images/constellation-star-gold.png');
 const lavenderStar = require('../../assets/images/constellation-star-lavender.png');
@@ -24,6 +25,8 @@ const ticks = [0, 0.5, 1];
 const formatMinutes = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 });
 type ReadingPoint = { id: string; date: string; value: number; kind: 'pages' | 'time' };
 type PlotPoint = ReadingPoint & { x: number; y: number; column: number };
+
+const axisFraction = (kind: ReadingPoint['kind'], fraction: number) => kind === 'time' ? 1 - fraction : fraction;
 
 function ConstellationLine({ from, to, color, timeline }: {
   from: PlotPoint; to: PlotPoint; color: string; timeline: SharedValue<number>;
@@ -87,17 +90,22 @@ export function ReadingConstellation({ days, timeDays, viewportWidth, visible, f
   const theme = useTheme();
   const reducedMotion = useReducedMotion();
   const timeline = useSharedValue(reducedMotion ? 14 : 0);
-  const started = useRef(false);
+  const animatedDays = useRef(0);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const dates = [...new Set([...days.map((day) => day.date), ...timeDays.map((day) => day.date)])].sort().slice(-14);
   const dateCount = dates.length;
   useEffect(() => {
-    if (reducedMotion) { timeline.value = dateCount; return; }
-    if (started.current || !visible || !dateCount) return;
-    started.current = true;
-    timeline.value = withTiming(dateCount, { duration: Math.min(2400, dateCount * 280), easing: Easing.linear });
+    if (reducedMotion || dateCount < animatedDays.current) {
+      animatedDays.current = dateCount;
+      timeline.value = dateCount;
+      return;
+    }
+    if (!visible || dateCount === animatedDays.current) return;
+    const added = dateCount - animatedDays.current;
+    animatedDays.current = dateCount;
+    timeline.value = withTiming(dateCount, { duration: Math.min(2400, added * 280), easing: Easing.linear });
   }, [dateCount, reducedMotion, timeline, visible]);
-  useEffect(() => () => { cancelAnimation(timeline); started.current = false; }, [timeline]);
+  useEffect(() => () => { cancelAnimation(timeline); animatedDays.current = 0; }, [timeline]);
   const entries = dates.flatMap<ReadingPoint>((date) => {
     const pages = days.find((day) => day.date === date);
     const time = timeDays.find((day) => day.date === date);
@@ -116,7 +124,7 @@ export function ReadingConstellation({ days, timeDays, viewportWidth, visible, f
   const points = entries.map((point) => {
     const column = dates.indexOf(point.date);
     return { ...point, column, x: axisWidth + columnWidth * (column + 0.5),
-      y: plotBottom - plotHeight * point.value / scale[point.kind] };
+      y: plotBottom - plotHeight * axisFraction(point.kind, point.value / scale[point.kind]) };
   });
   const selected = points.filter((point) => point.date === selectedDate);
   const formatDate = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'long' });
@@ -138,7 +146,7 @@ export function ReadingConstellation({ days, timeDays, viewportWidth, visible, f
           return <View key={tick} pointerEvents="none" style={[styles.gridRow, { top: y - 9 }]}>
             <ThemedText type="small" style={[styles.axisLabel, { color: pageGold }]}>{days.length ? scale.pages * tick : '–'}</ThemedText>
             <View style={[styles.gridLine, { backgroundColor: theme.divider }]} />
-            <ThemedText type="small" style={[styles.axisLabel, { color: sessionBlue }]}>{timeDays.length ? formatMinutes.format(scale.time * tick / 60) : '–'}</ThemedText>
+            <ThemedText type="small" style={[styles.axisLabel, { color: sessionBlue }]}>{timeDays.length ? formatMinutes.format(scale.time * axisFraction('time', tick) / 60) : '–'}</ThemedText>
           </View>;
         })}
         {(['pages', 'time'] as const).map((kind) => {
@@ -179,7 +187,7 @@ export function ReadingConstellation({ days, timeDays, viewportWidth, visible, f
 
 const styles = StyleSheet.create({
   section: { gap: Spacing.two },
-  plot: { height: plotBottom + 34 },
+  plot: { height: constellationHeight },
   gridRow: { position: 'absolute', left: 0, right: 0, height: 18, flexDirection: 'row', alignItems: 'center' },
   axisLabel: { width: axisWidth, textAlign: 'center', fontVariant: ['tabular-nums'] },
   gridLine: { flex: 1, height: StyleSheet.hairlineWidth },

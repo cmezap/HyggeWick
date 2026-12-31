@@ -3,13 +3,14 @@ import { useFonts } from 'expo-font';
 import regularSymbolsFont from 'expo-symbols/androidWeights/regular';
 import * as SplashScreen from 'expo-splash-screen';
 import { useCallback, useEffect, useState } from 'react';
-import { Platform, StyleSheet, View, useColorScheme } from 'react-native';
+import { AppState, Platform, StyleSheet, View, useColorScheme } from 'react-native';
 
 import { ShelfWidgetProvider } from '@/components/shelf-widget';
 import AppTabs from '@/components/app-tabs';
 import { AppViewportProvider } from '@/components/app-viewport';
 import { LaunchReady, LaunchScene } from '@/components/launch-scene';
 import { getLibraryViewPreferences } from '@/features/library/book-repository';
+import { invalidateLibraryFiles } from '@/features/library/document-storage';
 import { preloadLibraryArtwork } from '@/features/library/library-artwork';
 import { Colors } from '@/theme';
 import { EditorialFontsReady } from '@/theme/typography';
@@ -28,6 +29,10 @@ export default function TabLayout() {
   useEffect(() => {
     void preloadLibraryArtwork();
     void getLibraryViewPreferences().catch(() => {});
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'background') invalidateLibraryFiles();
+    });
+    return () => subscription.remove();
   }, []);
   const [launching, setLaunching] = useState(true);
   const [homeReady, setHomeReady] = useState(false);

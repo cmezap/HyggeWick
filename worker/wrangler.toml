@@ -1,0 +1,23 @@
+name = "hyggewick-catalog"
+main = "index.ts"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[vars]
+GOOGLE_DAILY_LIMIT = "800"
+
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "CATALOG_USAGE"
+class_name = "CatalogUsage"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CatalogUsage"]
+
+[[ratelimits]]
+name = "SEARCH_RATE_LIMIT"
+namespace_id = "12031"
+simple = { limit = 12, period = 60 }

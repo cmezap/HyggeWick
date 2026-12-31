@@ -1,5 +1,7 @@
 import { useAppViewport } from '@/components/app-viewport';
+import { createId } from '@/features/library/document-storage';
 import { pickPdf } from '@/features/library/pick-pdf';
+import { rememberBook } from '@/features/library/book-detail-cache';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image, type ImageRef } from 'expo-image';
 import { addDatabaseChangeListener } from 'expo-sqlite';
@@ -16,11 +18,13 @@ import { SkeletonGroup } from '@/components/ui/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { StableSymbol } from '@/components/stable-symbol';
 import { BookCategoryIcon, BookCategorySheet } from '@/components/book-category-sheet';
+import { BookImportWizard } from '@/components/book-import-wizard';
+import { CustomShelfSheet } from '@/components/custom-shelf-sheet';
 import { BookCover, BookCoverSkeleton } from '@/components/book-cover';
 import { useShelfWidget } from '@/components/shelf-widget';
 import { LibraryShelfRow, ShelfReveal, ShelfSkeleton } from '@/components/library-shelf';
 import { ReadingStateIcon, readingStateOptions } from '@/components/reading-state-icon';
-import { ShelfMenu, type ShelfMenuAction, type ShelfMenuPlacement } from '@/components/shelf-menu';
+import { ShelfMenu, shelfAddMenuHeight, shelfZoomOptions, type ShelfMenuAction, type ShelfMenuPlacement } from '@/components/shelf-menu';
 import { ShelfDecorationSheet } from '@/components/shelf-decoration-sheet';
 import { ShelfSeriesSheet } from '@/components/shelf-series-sheet';
 import { ThemedView } from '@/components/themed-view';
@@ -31,13 +35,13 @@ import { getLibraryGridLayout, LibraryContentPadding as CONTENT_PADDING } from '
 import { DocumentStorageError, getLibraryBooks, removeImportedDocument, type ImportedDocument } from '@/features/library/document-storage';
 import {
   DEFAULT_LIBRARY_VIEW_PREFERENCES, formatReadingTime, getBookCategories, getCachedLibraryViewPreferences,
-  getLibraryShelfDecorations, getLibraryShelfLayouts, getLibraryShelfOrders, getLibraryViewPreferences,
-  saveLibraryShelfLayout, saveLibraryViewPreferences, setBookFavorite, setBookReadingState,
+  deleteCustomShelf, getCustomShelves, getLibraryShelfDecorations, getLibraryShelfLayouts, getLibraryShelfOrders, getLibraryViewPreferences,
+  saveCustomShelf, saveLibraryShelfLayout, saveLibraryViewPreferences, setBookFavorite, setBookReadingState,
   type Book, type BookCategory, type LibraryViewPreferences, type ReadingState,
 } from '@/features/library/book-repository';
 import { getLibraryArtworkSources } from '@/features/library/library-artwork';
 import {
-  getLibraryShelves, type CabinetDecorationId, type LibraryShelf, type ShelfDecorationId, type ShelfDecorations,
+  getLibraryShelves, MAX_CUSTOM_SHELVES, type CabinetDecorationId, type CustomShelf, type LibraryShelf, type ShelfDecorationId, type ShelfDecorations,
   type ShelfKey, type ShelfOrders,
 } from '@/features/library/library-shelves';
 import {
@@ -50,7 +54,7 @@ import { sortLibrary, type SortMode } from '@/features/library/widget-pages';
 type FilterMode = 'all' | 'favorites';
 type CategoryPicker = { book: Book | null };
 type ShelfLayouts = Partial<Record<ShelfKey, ShelfLayout>>;
-type ShelfData = { categories: BookCategory[]; decorations: ShelfDecorations; orders: ShelfOrders; layouts: ShelfLayouts };
+type ShelfData = { categories: BookCategory[]; decorations: ShelfDecorations; orders: ShelfOrders; layouts: ShelfLayouts; custom: CustomShelf[] };
 type ShelfSeriesPicker = { key: ShelfKey; section?: ShelfSectionKey; name: string; selectedIds: string[] };
 type ShelfMenuTarget = { key: ShelfKey; placement: ShelfMenuPlacement } & (
   | { kind: 'edit' | 'sections' }
@@ -70,6 +74,7 @@ const viewModes = [
 const shelfGroupingOptions = [
   { value: 'category', label: 'Categoría' },
   { value: 'reading-state', label: 'Estado de lectura' },
+  { value: 'custom', label: 'Personalizado' },
 ] as const;
 
 const HERO_CONTENT_POSITION = { right: 0, top: '35%' } as const;
@@ -197,6 +202,7 @@ export default function LibraryScreen() {
 
   const [books, setBooks] = useState<Book[]>([]);
   const [loading, setLoading] = useState(true);
+  const [importDraft, setImportDraft] = useState<{ id: string; fileName?: string } | null>(null);
   const [importing, setImporting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -214,13 +220,18 @@ export default function LibraryScreen() {
   const [viewPreferences, setViewPreferences] = useState<LibraryViewPreferences | null>(() => getCachedLibraryViewPreferences());
   const { viewMode, shelfGrouping, cabinetDecorations } = viewPreferences ?? DEFAULT_LIBRARY_VIEW_PREFERENCES;
   const [shelfData, setShelfData] = useState<ShelfData | null>(null);
+  const [customEditor, setCustomEditor] = useState<{ shelf?: CustomShelf } | null>(null);
   const [shelfError, setShelfError] = useState(false);
   const dirty = useRef({ books: true, shelves: true });
   const booksRequest = useRef(0);
   const [firstShelfImages] = useState(() => new Set<symbol>());
+  const [shelfSizeIndex, setShelfSizeIndex] = useState(1);
+  const shelfSize = shelfZoomOptions[shelfSizeIndex]!;
+  const zoomAnchor = useRef<ViewInstance>(null);
+  const [zoomMenu, setZoomMenu] = useState<ShelfMenuPlacement | null>(null);
   const [shelfDrafts, setShelfDrafts] = useState<ShelfLayouts>({});
   const [shelfMenu, setShelfMenu] = useState<ShelfMenuTarget | null>(null);
-  const [decorationPicker, setDecorationPicker] = useState(false);
+  const [decorationPicker, setDecorationPicker] = useState<false | true | ShelfKey>(false);
   const [savingCabinet, setSavingCabinet] = useState(false);
   const [seriesPicker, setSeriesPicker] = useState<ShelfSeriesPicker | null>(null);
   const [savingShelves, setSavingShelves] = useState<ReadonlySet<ShelfKey>>(() => new Set());
@@ -251,12 +262,13 @@ export default function LibraryScreen() {
     });
   }
 
-  const menuOpen = stateMenu !== null || shelfMenu !== null;
+  const menuOpen = stateMenu !== null || shelfMenu !== null || zoomMenu !== null;
   useFocusEffect(useCallback(() => {
     if (!menuOpen) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       setStateMenu(null);
       setShelfMenu(null);
+      setZoomMenu(null);
       return true;
     });
     return () => back.remove();
@@ -309,10 +321,10 @@ export default function LibraryScreen() {
     dirty.current.shelves = false;
     setShelfError(false);
     try {
-      const [categories, decorations, orders, layouts] = await Promise.all([
-        getBookCategories(), getLibraryShelfDecorations(), getLibraryShelfOrders(), getLibraryShelfLayouts(),
+      const [categories, decorations, orders, layouts, custom] = await Promise.all([
+        getBookCategories(), getLibraryShelfDecorations(), getLibraryShelfOrders(), getLibraryShelfLayouts(), getCustomShelves(),
       ]);
-      setShelfData({ categories, decorations, orders, layouts });
+      setShelfData({ categories, decorations, orders, layouts, custom });
     } catch {
       dirty.current.shelves = true;
       setShelfError(true);
@@ -398,10 +410,10 @@ export default function LibraryScreen() {
   }, [categoryFilter, filter, query, sortedBooks]);
 
   const filteredShelves = useMemo(
-    () => shelfData ? getLibraryShelves(visibleBooks, shelfData.categories, shelfGrouping) : [],
+    () => shelfData ? getLibraryShelves(visibleBooks, shelfData.categories, shelfGrouping, shelfData.custom) : [],
     [visibleBooks, shelfData, shelfGrouping],
   );
-  const allShelves = useMemo(() => shelfData ? getLibraryShelves(sortedBooks, shelfData.categories, shelfGrouping) : [],
+  const allShelves = useMemo(() => shelfData ? getLibraryShelves(sortedBooks, shelfData.categories, shelfGrouping, shelfData.custom) : [],
     [shelfData, shelfGrouping, sortedBooks]);
   const allShelvesByKey = useMemo(() => new Map(allShelves.map((shelf) => [shelf.key, shelf])), [allShelves]);
   const shelves = useMemo(() => {
@@ -461,7 +473,7 @@ export default function LibraryScreen() {
     if (next === layout) return;
     void persistShelfLayout(key, next, () => {
       setDecorationPicker(false);
-      setNotice(`Adornos añadidos en ${shelf.name}.`);
+      setNotice(`Adornos añadidos en ${shelf.name || 'el estante'}.`);
     });
   }
 
@@ -487,13 +499,21 @@ export default function LibraryScreen() {
     closeCategoryPicker();
   };
 
+  function addBook() {
+    Alert.alert('Agregar libro', 'Elige cómo añadirlo a tu biblioteca.', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Importar PDF', onPress: () => void handleImport() },
+      { text: 'Agregar sin PDF', onPress: () => setImportDraft({ id: createId() }) },
+    ]);
+  }
+
   const handleImport = async () => {
     setErrorMessage(null); setImporting(true);
     try {
       const imported = await pickPdf();
       if (!imported) return;
-      setNotice(imported.duplicate ? `"${imported.fileName}" ya est? en tu biblioteca; no se cre? otra copia.` : null);
-      await loadBooks();
+      if (imported.duplicate) router.push({ pathname: '/book/[id]', params: { id: imported.id } });
+      else setImportDraft(imported);
     } catch (error) { setErrorMessage(friendlyError(error)); }
     finally { setImporting(false); }
   };
@@ -521,6 +541,7 @@ export default function LibraryScreen() {
   };
 
   const openBook = (book: Book) => {
+    rememberBook(book);
     router.push({ pathname: '/book/[id]', params: { id: book.id } } as unknown as Href);
   };
 
@@ -536,20 +557,20 @@ export default function LibraryScreen() {
     ]);
   };
 
-  function placeShelfMenu(anchor: Pick<ViewInstance, 'measureInWindow'>, maxWidth: number, open: (placement: ShelfMenuPlacement) => void) {
+  function placeShelfMenu(anchor: Pick<ViewInstance, 'measureInWindow'>, maxWidth: number, open: (placement: ShelfMenuPlacement) => void, menuHeight: number = Layout.standardTouchTarget + 2 * (Spacing.one + Borders.subtle)) {
     libraryFrame.current?.measureInWindow((frameX, frameY, frameWidth, frameHeight) => {
       anchor.measureInWindow((x, y, width, height) => {
         const gap = Spacing.two;
         if (width <= 0 || frameWidth <= gap * 2 || frameHeight <= 0) return;
         const menuWidth = Math.min(maxWidth, frameWidth - gap * 2);
         const anchorTop = y - frameY;
-        const above = anchorTop >= Layout.standardTouchTarget + gap * 3;
+        const above = anchorTop >= menuHeight + gap * 2;
         const placement = {
           width: menuWidth,
           left: Math.max(gap, Math.min(x - frameX + (width - menuWidth) / 2, frameWidth - menuWidth - gap)),
           ...(above
             ? { bottom: frameHeight - anchorTop + gap }
-            : { top: Math.max(gap, Math.min(anchorTop + height + gap, frameHeight - Layout.standardTouchTarget - gap * 3)) }),
+            : { top: Math.max(gap, Math.min(anchorTop + height + gap, frameHeight - menuHeight - gap)) }),
         };
         open(placement);
       });
@@ -573,7 +594,12 @@ export default function LibraryScreen() {
       return;
     }
     setShelfMenu(null);
-    if (action === 'edit') {
+    if (typeof action === 'number') {
+      if (shelfMenu.kind === 'decoration' && shelfDrafts[key]) {
+        const { id } = shelfMenu;
+        editShelf(key, draft => ({ ...draft, objectSizes: { ...draft.objectSizes, [id]: action } }));
+      }
+    } else if (action === 'edit') {
       editShelf(key, (draft) => draft);
     } else if (action === 'more') {
       if (shelfMenu.kind === 'book') openBookOptions(shelfMenu.book);
@@ -594,7 +620,9 @@ export default function LibraryScreen() {
         if (!selectedIds.includes(book.id)) selectedIds.unshift(book.id);
         setSeriesPicker({ key, section: current?.key, name: current?.series ?? book.series ?? '', selectedIds });
       }
-    } else {
+    } else if (action === 'decoration') {
+      setDecorationPicker(key);
+    } else if (action === 'cover' || action === 'stack' || action === 'spine' || action === 'spacer') {
       editShelf(key, (draft) => addShelfSection(draft, action).layout);
     }
   }
@@ -700,10 +728,10 @@ export default function LibraryScreen() {
             <ThemedText type="small" themeColor="textSecondary" accessible={false} style={{ opacity: 0 }}> </ThemedText>
           )}
           <Button
-            title="Importar PDF"
+            title="Agregar libro"
             size="small"
             loading={importing}
-            onPress={() => void handleImport()}
+            onPress={addBook}
             icon={<StableSymbol name={PLUS_ICON} size={18} tintColor={theme.textOnAccent} />}
           />
         </View>
@@ -724,7 +752,7 @@ export default function LibraryScreen() {
         <ThemedText type="small" themeColor="textSecondary" style={[styles.categoryLabel, compactPortrait && styles.phoneLabel]}>{sortLabel}</ThemedText>
       </Pressable>
   ) : null;
-  const widgetButton = openWidget && !shelfError && allShelves.length > 0 ? (
+  const widgetButton = openWidget && shelfGrouping !== 'custom' && !shelfError && allShelves.length > 0 ? (
     <Pressable accessibilityRole="button" accessibilityLabel="Añadir estante como widget"
       disabled={savingShelves.size > 0 || Object.keys(shelfDrafts).length > 0}
       onPress={() => openWidget({ id: 0, sort, compact: !isWide, width: widgetWidth })}
@@ -818,7 +846,7 @@ export default function LibraryScreen() {
           </View>
         </View>
       </View>
-      {viewMode === 'shelves' && (!compactPortrait || books.length > 0) ? (
+      {viewMode === 'shelves' ? (
         <View style={[styles.groupingRow, compactPortrait && styles.phoneGrouping]}>
           {!compactPortrait && <ThemedText type="small" themeColor="textSecondary">Agrupar por</ThemedText>}
           {shelfGroupingOptions.map(({ value, label }) => {
@@ -828,9 +856,12 @@ export default function LibraryScreen() {
                 key={value}
                 accessibilityRole="button"
                 hitSlop={compactPortrait ? { top: 5, bottom: 5 } : undefined}
-                accessibilityLabel={`Agrupar estantes por ${label.toLocaleLowerCase('es')}`}
+                accessibilityLabel={value === 'custom' ? 'Estantes personalizados' : `Agrupar estantes por ${label.toLocaleLowerCase('es')}`}
                 accessibilityState={{ selected }}
-                onPress={() => changeViewPreferences({ shelfGrouping: value })}
+                onPress={() => {
+                  changeViewPreferences({ shelfGrouping: value });
+                  if (value === 'custom' && !loading && shelfData?.custom.length === 0) setCustomEditor({});
+                }}
                 style={[styles.pill, compactPortrait && styles.phoneChip, {
                   borderColor: selected ? theme.borderEmphasized : theme.border,
                   backgroundColor: selected ? theme.surfaceSelected : 'transparent',
@@ -845,12 +876,20 @@ export default function LibraryScreen() {
           })}
           {!compactPortrait && widgetButton}
           {!shelfError && allShelves.length > 0 ? (
+            <View style={styles.decorateControl}>
+              <View ref={zoomAnchor} collapsable={false}>
+                <IconButton accessibilityLabel={'Tamaño del estante: ' + shelfSize.label}
+                  accessibilityState={{ expanded: zoomMenu !== null }} variant="subtle"
+                  onPress={() => { if (zoomAnchor.current) placeShelfMenu(zoomAnchor.current, 260, setZoomMenu); }}
+                  icon={<StableSymbol name={{ ios: 'plus.magnifyingglass', android: 'zoom_in', web: 'zoom_in' }}
+                    size={19} tintColor={theme.accentLavender} />} />
+              </View>
             <Pressable
               accessibilityRole="button"
               disabled={savingShelves.size > 0}
               hitSlop={compactPortrait ? { top: 5, bottom: 5 } : undefined}
               onPress={() => setDecorationPicker(true)}
-              style={[styles.pill, styles.categoryPill, styles.decorateControl, compactPortrait && styles.phoneChip, {
+              style={[styles.pill, styles.categoryPill, compactPortrait && styles.phoneChip, {
                 backgroundColor: theme.surfaceSelected, borderColor: theme.borderEmphasized,
                 opacity: savingShelves.size > 0 ? 0.6 : 1,
               }]}
@@ -860,6 +899,7 @@ export default function LibraryScreen() {
               <ThemedText type="smallBold" themeColor="accentLavender" numberOfLines={1} adjustsFontSizeToFit
                 style={compactPortrait && [styles.phoneLabel, { flexShrink: 1 }]}>Decorar</ThemedText>
             </Pressable>
+            </View>
           ) : null}
         </View>
       ) : null}
@@ -904,7 +944,7 @@ export default function LibraryScreen() {
       </View>
       <ThemedText type="subtitle" style={[styles.emptyTitle, compactPortrait && styles.phoneEmptyTitle]}>Aún no hay libros en tus estantes</ThemedText>
       <ThemedText themeColor="textSecondary" style={[styles.emptyCopy, compactPortrait && Typography.label]}>Trae un PDF y encontrará aquí su lugar.</ThemedText>
-      <Button title="Importar primer PDF" loading={importing} onPress={() => void handleImport()} />
+      <Button title="Agregar libro" loading={importing} onPress={addBook} />
     </Surface>
   ) : null;
 
@@ -945,6 +985,13 @@ export default function LibraryScreen() {
     </SkeletonGroup>
   ) : null;
   const listEmpty = gridSkeleton ?? (emptyLibrary || noResults);
+  const customShelfAdd = (first: boolean) => (
+    <View style={styles.widgetFooter}>
+      <Button title={first ? 'Crear estante personalizado' : 'Añadir estante debajo'} variant={first ? 'secondary' : 'ghost'}
+        disabled={loading} onPress={() => setCustomEditor({})}
+        icon={<StableSymbol name={PLUS_ICON} size={18} tintColor={theme.accentLavender} accessible={false} />} />
+    </View>
+  );
 
   const shelfListEmpty = shelfError && !shelfData ? (
     <View style={styles.noResults}>
@@ -953,9 +1000,9 @@ export default function LibraryScreen() {
     </View>
   ) : !shelfData || loading ? (
     <View style={{ marginLeft: coverInset, width: coverSpan }}>
-      <ShelfSkeleton compact={!isWide} viewportWidth={coverSpan} />
+      <ShelfSkeleton compact={!isWide} viewportWidth={coverSpan} sizeScale={shelfSize.scale} />
     </View>
-  ) : listEmpty;
+  ) : shelfGrouping === 'custom' && shelfData.custom.length === 0 ? customShelfAdd(true) : listEmpty;
 
   const listData = useMemo<LibraryListItem[]>(() => {
     if (viewMode === 'shelves') {
@@ -995,7 +1042,7 @@ export default function LibraryScreen() {
           style={StyleSheet.absoluteFill}
         />
       </View>
-      <View ref={libraryFrame} collapsable={false} style={styles.screen} onLayout={() => { setStateMenu(null); setShelfMenu(null); }}>
+      <View ref={libraryFrame} collapsable={false} style={styles.screen} onLayout={() => { setStateMenu(null); setShelfMenu(null); setZoomMenu(null); }}>
       <FlatList
         data={listData}
         keyExtractor={(item) => item.kind === 'shelf' ? item.shelf.key : item.key}
@@ -1011,14 +1058,16 @@ export default function LibraryScreen() {
           const key = shelf.key;
           const draft = shelfDrafts[key];
           const shelfBooks = allShelvesByKey.get(key)?.books ?? shelf.books;
+          const custom = shelfGrouping === 'custom' ? shelfData?.custom.find(item => key === `custom:${item.id}`) : undefined;
           return (
             <View style={{ marginLeft: coverInset, width: coverSpan }}>
-              <ShelfReveal compact={!isWide} viewportWidth={coverSpan} first={index === 0}
+              <ShelfReveal compact={!isWide} viewportWidth={coverSpan} sizeScale={shelfSize.scale} first={index === 0}
                 pending={index < 4 ? firstShelfImages : undefined}>
                 <LibraryShelfRow
                   shelf={shelf}
                   books={shelfBooks}
                   compact={!isWide}
+                  sizeScale={shelfSize.scale}
                   viewportWidth={coverSpan}
                   index={index}
                   last={index === shelves.length - 1}
@@ -1032,12 +1081,13 @@ export default function LibraryScreen() {
                   } : undefined}
                   onOpen={openBook}
                   onEdit={() => editShelf(key, (current) => current)}
+                  onManageBooks={custom && !loading ? () => setCustomEditor({ shelf: custom }) : undefined}
                   onMove={(node, drop) => editShelf(key, (current) => moveShelfNode(current, node, drop))}
                   onOptions={(anchor, book) => placeShelfMenu(anchor, book ? 310 : 172, (placement) => {
                     setShelfMenu(book ? { key, placement, kind: 'book', book } : { key, placement, kind: 'edit' });
                   })}
-                  onAddSection={(anchor) => placeShelfMenu(anchor, 270, (placement) => setShelfMenu({ key, placement, kind: 'sections' }))}
-                  onDecorationOptions={(id, anchor) => placeShelfMenu(anchor, 172, (placement) => {
+                  onAddSection={(anchor) => placeShelfMenu(anchor, 300, (placement) => setShelfMenu({ key, placement, kind: 'sections' }), shelfAddMenuHeight)}
+                  onDecorationOptions={(id, anchor) => placeShelfMenu(anchor, draft ? 300 : 172, (placement) => {
                     setShelfMenu({ key, id, placement, kind: 'decoration' });
                   })}
                 />
@@ -1047,7 +1097,9 @@ export default function LibraryScreen() {
         }}
         ListHeaderComponent={header}
         ListEmptyComponent={viewMode === 'shelves' ? shelfListEmpty : listEmpty}
-        ListFooterComponent={viewMode === 'shelves' && compactPortrait && shelves.length > 0 && widgetButton ? (
+        ListFooterComponent={viewMode === 'shelves' && shelfGrouping === 'custom' && shelfData &&
+          shelfData.custom.length > 0 && shelfData.custom.length < MAX_CUSTOM_SHELVES ? customShelfAdd(false)
+          : viewMode === 'shelves' && compactPortrait && shelves.length > 0 && widgetButton ? (
           <View style={styles.widgetFooter}>{widgetButton}</View>
         ) : undefined}
         contentContainerStyle={styles.listContent}
@@ -1057,6 +1109,23 @@ export default function LibraryScreen() {
         keyboardShouldPersistTaps="handled"
         importantForAccessibility={menuOpen ? 'no-hide-descendants' : 'auto'}
       />
+      {customEditor && <CustomShelfSheet key={customEditor.shelf?.id ?? 'new'} books={sortedBooks}
+        shelf={customEditor.shelf} first={!customEditor.shelf && shelfData?.custom.length === 0}
+        onRemove={customEditor.shelf ? async () => {
+          const id = customEditor.shelf!.id;
+          const key = `custom:${id}` as const;
+          if (shelfWrites.current.has(key)) throw new Error('Espera a que se guarde la distribución del estante.');
+          await deleteCustomShelf(id);
+          clearShelfDraft(key);
+          setShelfData(current => current && { ...current, custom: current.custom.filter(item => item.id !== id) });
+          setCustomEditor(null);
+        } : undefined}
+        onClose={() => setCustomEditor(null)} onSave={async (name, bookIds) => {
+          const saved = await saveCustomShelf(customEditor.shelf?.id ?? null, name, bookIds);
+          setShelfData(current => current && { ...current,
+            custom: [...current.custom.filter(item => item.id !== saved.id), saved].sort((a, b) => a.id - b.id) });
+          setCustomEditor(null);
+        }} />}
 
       {/* Undo dock */}
       {pendingRemoval ? (
@@ -1108,7 +1177,8 @@ export default function LibraryScreen() {
       ) : null}
       {decorationPicker ? (
         <ShelfDecorationSheet
-          targets={allShelves.map(({ key, name }) => ({
+          objectsOnly={decorationPicker !== true}
+          targets={allShelves.filter(({ key }) => decorationPicker === true || decorationPicker === key).map(({ key, name }) => ({
             key, name, placed: getPlacedDecorations(shelfDrafts[key] ?? layoutForShelf(key)), saving: savingShelves.has(key),
           }))}
           cabinetDecorations={cabinetDecorations}
@@ -1131,9 +1201,20 @@ export default function LibraryScreen() {
           }}
         />
       ) : null}
+      {zoomMenu && (
+        <ShelfMenu kind="zoom" zoom={shelfSize.action} placement={zoomMenu} saving={false}
+          onClose={() => setZoomMenu(null)}
+          onChoose={action => {
+            const index = shelfZoomOptions.findIndex(option => option.action === action);
+            if (index >= 0) setShelfSizeIndex(index);
+            setZoomMenu(null);
+          }} />
+      )}
       {shelfMenu ? (
         <ShelfMenu
           kind={shelfMenu.kind}
+          objectSize={shelfMenu.kind === 'decoration' && shelfDrafts[shelfMenu.key]
+            ? shelfDrafts[shelfMenu.key]?.objectSizes?.[shelfMenu.id] ?? 75 : undefined}
           placement={shelfMenu.placement}
           saving={savingShelves.has(shelfMenu.key)}
           onClose={() => setShelfMenu(null)}
@@ -1141,6 +1222,10 @@ export default function LibraryScreen() {
         />
       ) : null}
       </View>
+      {importDraft && <BookImportWizard key={importDraft.id} {...importDraft} onCancel={() => setImportDraft(null)} onDone={() => {
+        setImportDraft(null);
+        router.push({ pathname: '/book/[id]', params: { id: importDraft.id, imported: 'yes' } });
+      }} />}
     </ThemedView>
     </GestureHandlerRootView>
   );
@@ -1242,7 +1327,7 @@ const styles = StyleSheet.create({
   categoryPill: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, maxWidth: '100%' },
   displayControls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two, maxWidth: '100%' },
   groupingRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.one },
-  decorateControl: { marginLeft: 'auto' },
+  decorateControl: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   sortControl: {
     minHeight: Layout.minimumTouchTarget,
     flexDirection: 'row',

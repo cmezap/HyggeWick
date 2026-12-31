@@ -1,7 +1,10 @@
 import * as SQLite from 'expo-sqlite';
+import { validateSynopsis } from './book-text-limits';
+import { cachedBook, forgetBook, rememberBook } from './book-detail-cache';
 import { localDateKey } from '@/features/profile/reading-streak';
 import {
-  cabinetDecorationIds, shelfDecorationIds, type CabinetDecorationId, type ShelfDecorationId, type ShelfDecorations,
+  cabinetDecorationIds, MAX_CUSTOM_SHELF_NAME_LENGTH, MAX_CUSTOM_SHELVES, shelfDecorationIds,
+  type CabinetDecorationId, type CustomShelf, type ShelfDecorationId, type ShelfDecorations,
   type ShelfGrouping, type ShelfItemKey, type ShelfKey, type ShelfOrders, type ShelfPresentation,
 } from './library-shelves';
 import { parseShelfLayout, type ShelfLayout } from './shelf-layout';
@@ -36,6 +39,7 @@ export type Book = {
   lastOpenedAt: string | null;
   currentPage: number;
   totalPages: number | null;
+  pdfPageCountVerified?: boolean;
   readingProgress: number;
   readingState: ReadingState;
   isFavorite: boolean;
@@ -148,8 +152,13 @@ async function database() {
         CREATE TABLE IF NOT EXISTS library_view_preferences (
           id INTEGER PRIMARY KEY CHECK (id = 1),
           view_mode TEXT NOT NULL CHECK (view_mode IN ('grid', 'shelves')),
-          shelf_grouping TEXT NOT NULL CHECK (shelf_grouping IN ('category', 'reading-state')),
+          shelf_grouping TEXT NOT NULL CHECK (shelf_grouping IN ('category', 'reading-state', 'custom')),
           cabinet_decorations_json TEXT NOT NULL DEFAULT '[]'
+        );
+        CREATE TABLE IF NOT EXISTS library_shelf_custom (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          book_ids_json TEXT NOT NULL DEFAULT '[]'
         );
         CREATE TABLE IF NOT EXISTS books (
           id TEXT PRIMARY KEY NOT NULL,
@@ -188,6 +197,47 @@ async function database() {
       if (!viewColumns.some(({ name }) => name === 'cabinet_decorations_json')) {
         await db.execAsync("ALTER TABLE library_view_preferences ADD COLUMN cabinet_decorations_json TEXT NOT NULL DEFAULT '[]'");
       }
+      const viewSchema = await db.getFirstAsync<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'library_view_preferences'");
+      if (viewSchema && !viewSchema.sql.includes("'custom'")) {
+        await db.withTransactionAsync(async () => {
+          await db.execAsync(`
+            CREATE TABLE library_view_preferences_next (
+              id INTEGER PRIMARY KEY CHECK (id = 1),
+              view_mode TEXT NOT NULL CHECK (view_mode IN ('grid', 'shelves')),
+              shelf_grouping TEXT NOT NULL CHECK (shelf_grouping IN ('category', 'reading-state', 'custom')),
+              cabinet_decorations_json TEXT NOT NULL DEFAULT '[]'
+            );
+            INSERT INTO library_view_preferences_next SELECT id, view_mode, shelf_grouping, cabinet_decorations_json FROM library_view_preferences;
+            DROP TABLE library_view_preferences;
+            ALTER TABLE library_view_preferences_next RENAME TO library_view_preferences;
+          `);
+        });
+      }
+      const customShelfSchema = await db.getFirstAsync<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'library_shelf_custom'");
+      if (customShelfSchema && !customShelfSchema.sql.includes('AUTOINCREMENT')) {
+        await db.withTransactionAsync(async () => {
+          await db.execAsync(`
+            CREATE TABLE library_shelf_custom_next (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL,
+              book_ids_json TEXT NOT NULL DEFAULT '[]'
+            );
+            INSERT INTO library_shelf_custom_next (id, name, book_ids_json)
+              SELECT id, name, book_ids_json FROM library_shelf_custom;
+            DROP TABLE library_shelf_custom;
+            ALTER TABLE library_shelf_custom_next RENAME TO library_shelf_custom;
+          `);
+        });
+      }
+      await db.execAsync(`
+        CREATE TRIGGER IF NOT EXISTS delete_custom_shelf_layout
+        AFTER DELETE ON library_shelf_custom
+        BEGIN
+          DELETE FROM library_shelf_layouts WHERE shelf_key = 'custom:' || OLD.id;
+          DELETE FROM library_shelf_decorations WHERE shelf_key = 'custom:' || OLD.id;
+          DELETE FROM library_shelf_orders WHERE shelf_key = 'custom:' || OLD.id;
+        END;
+      `);
       const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(books)');
       if (!columns.some((column) => column.name === 'content_hash')) {
         await db.execAsync('ALTER TABLE books ADD COLUMN content_hash TEXT');
@@ -204,6 +254,9 @@ async function database() {
       }
       if (!existingColumns.has('hide_cover_details')) {
         await db.execAsync('ALTER TABLE books ADD COLUMN hide_cover_details INTEGER NOT NULL DEFAULT 0');
+      }
+      if (!existingColumns.has('pdf_page_count_verified')) {
+        await db.execAsync('ALTER TABLE books ADD COLUMN pdf_page_count_verified INTEGER NOT NULL DEFAULT 0');
       }
       if (!existingColumns.has('reading_time_seconds')) {
         await db.execAsync('ALTER TABLE books ADD COLUMN reading_time_seconds INTEGER NOT NULL DEFAULT 0');
@@ -235,10 +288,11 @@ async function database() {
         );
         CREATE UNIQUE INDEX IF NOT EXISTS one_finish_per_year
           ON reading_finishes(book_id, substr(finished_on, 1, 4));
-        CREATE TRIGGER IF NOT EXISTS record_book_finish
-        AFTER UPDATE OF reading_state_override, current_page, total_pages ON books
-        WHEN COALESCE(NEW.reading_state_override = 'finished', NEW.current_page >= NEW.total_pages, 0)
-          AND NOT COALESCE(OLD.reading_state_override = 'finished', OLD.current_page >= OLD.total_pages, 0)
+        DROP TRIGGER IF EXISTS record_book_finish;
+        CREATE TRIGGER record_book_finish
+        AFTER UPDATE OF reading_state_override, current_page, total_pages, reading_progress ON books
+        WHEN COALESCE(NEW.reading_state_override = 'finished', NEW.reading_progress >= 1, 0)
+          AND NOT COALESCE(OLD.reading_state_override = 'finished', OLD.reading_progress >= 1, 0)
         BEGIN
           INSERT OR IGNORE INTO reading_finishes VALUES(NEW.id, date(NEW.updated_at, 'localtime'));
         END;
@@ -266,6 +320,10 @@ async function database() {
         BEGIN
           UPDATE books SET reading_time_seconds = reading_time_seconds + NEW.seconds - OLD.seconds WHERE id = NEW.book_id;
         END;
+        CREATE TRIGGER IF NOT EXISTS book_session_delete_total AFTER DELETE ON book_reading_sessions
+        BEGIN
+          UPDATE books SET reading_time_seconds = MAX(0, reading_time_seconds - OLD.seconds) WHERE id = OLD.book_id;
+        END;
         CREATE TABLE IF NOT EXISTS duel_days (date TEXT PRIMARY KEY, seconds INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS duel_progress (
           id INTEGER PRIMARY KEY CHECK(id = 1), level INTEGER NOT NULL DEFAULT 0,
@@ -285,6 +343,11 @@ async function database() {
         END;
       `);
       // Older catalogs have no finish timestamp. Only use a recorded visit to the last page.
+      const sessionColumns = new Set((await db.getAllAsync<{ name: string }>('PRAGMA table_info(book_reading_sessions)')).map(column => column.name));
+      if (!sessionColumns.has('manual')) await db.execAsync('ALTER TABLE book_reading_sessions ADD COLUMN manual INTEGER NOT NULL DEFAULT 0');
+      if (!sessionColumns.has('start_time')) await db.execAsync('ALTER TABLE book_reading_sessions ADD COLUMN start_time TEXT');
+      if (!sessionColumns.has('end_time')) await db.execAsync('ALTER TABLE book_reading_sessions ADD COLUMN end_time TEXT');
+      if (!sessionColumns.has('pages')) await db.execAsync('ALTER TABLE book_reading_sessions ADD COLUMN pages INTEGER');
       const migrated = await db.getFirstAsync("SELECT 1 FROM schema_migrations WHERE migration_id = 'reading_finishes_v1'");
       if (!migrated) {
         const visits = await db.getFirstAsync("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reading_page_visits'");
@@ -310,14 +373,20 @@ export { database as libraryDatabase };
 function fromRow(row: Record<string, unknown>): Book {
   const manualState = row.reading_state_override;
   const presentation = row.shelf_presentation;
-  const automaticState = Number(row.total_pages) > 0 && Number(row.current_page) >= Number(row.total_pages)
-    ? 'finished' : row.last_opened_at != null || Number(row.current_page) > 1 ? 'reading' : 'pending';
+  const totalPages = row.total_pages == null ? null : Number(row.total_pages);
+  const manualPages = Number(row.manual_pages ?? 0);
+  const automaticState = Number(row.reading_progress) >= 1
+    ? 'finished' : row.last_opened_at != null || Number(row.current_page) > 1 || manualPages > 0 ? 'reading' : 'pending';
+  const progress = !row.file_path && totalPages
+    ? manualState === 'finished' ? 1 : Math.min(manualPages / totalPages, 1)
+    : Number(row.reading_progress);
   return {
     id: String(row.id), title: String(row.title), originalFileName: String(row.original_file_name),
     filePath: String(row.file_path), fileSize: Number(row.file_size), contentHash: row.content_hash == null ? null : String(row.content_hash), fileType: 'pdf',
     dateAdded: String(row.date_added), lastOpenedAt: row.last_opened_at == null ? null : String(row.last_opened_at),
-    currentPage: Number(row.current_page), totalPages: row.total_pages == null ? null : Number(row.total_pages),
-    readingProgress: Number(row.reading_progress),
+    currentPage: Number(row.current_page), totalPages,
+    pdfPageCountVerified: Number(row.pdf_page_count_verified) === 1,
+    readingProgress: progress,
     readingState: manualState === 'pending' || manualState === 'reading' || manualState === 'finished' ? manualState : automaticState,
     isFavorite: Number(row.is_favorite) === 1,
     categoryId: row.category_id == null ? null : Number(row.category_id),
@@ -348,9 +417,13 @@ const INSERT_SQL = `INSERT OR IGNORE INTO books
   (id,title,original_file_name,file_path,file_size,content_hash,file_type,date_added,last_opened_at,current_page,total_pages,reading_progress,is_favorite,category_id,shelf_presentation,status,author,description,genre,series,volume_number,language,cover_path,updated_at)
   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
 
+const selectBooksWithManualPages = `SELECT books.*, CASE WHEN file_path = '' AND total_pages > 0 THEN (
+  SELECT SUM(pages) FROM book_reading_sessions WHERE book_id = books.id AND manual = 1
+) END AS manual_pages FROM books`;
+
 export async function getAllBooks(): Promise<Book[]> {
   const db = await database();
-  const rows = await db.getAllAsync<Record<string, unknown>>('SELECT * FROM books ORDER BY date_added DESC, id');
+  const rows = await db.getAllAsync<Record<string, unknown>>(`${selectBooksWithManualPages} ORDER BY date_added DESC, id`);
   return rows.map(fromRow);
 }
 
@@ -415,6 +488,45 @@ export function saveLibraryViewPreferences({ viewMode, shelfGrouping, cabinetDec
   });
   libraryViewWrite = write.catch(() => {});
   return write;
+}
+
+export async function getCustomShelves(): Promise<CustomShelf[]> {
+  const db = await database();
+  const rows = await db.getAllAsync<{ id: number; name: string; book_ids_json: string }>(
+    'SELECT id, name, book_ids_json FROM library_shelf_custom ORDER BY id',
+  );
+  return rows.map(({ id, name, book_ids_json }) => {
+    const values: unknown = JSON.parse(book_ids_json);
+    const bookIds = Array.isArray(values) ? [...new Set(values.filter((value): value is string => typeof value === 'string'))] : [];
+    return { id, name, bookIds };
+  });
+}
+
+export async function saveCustomShelf(id: number | null, name: string, bookIds: readonly string[]): Promise<CustomShelf> {
+  const shelfName = name.trim();
+  if (shelfName.length > MAX_CUSTOM_SHELF_NAME_LENGTH) throw new Error('El nombre del estante es demasiado largo.');
+  const ids = [...new Set(bookIds)];
+  const db = await database();
+  const values = JSON.stringify(ids);
+  const row = id === null
+    ? await db.getFirstAsync<{ id: number }>(`
+        INSERT INTO library_shelf_custom (name, book_ids_json)
+        SELECT ?, ? FROM (SELECT COUNT(*) AS shelf_count FROM library_shelf_custom)
+        WHERE shelf_count < ? AND (shelf_count > 0 OR ? <> '')
+        RETURNING id`, shelfName, values, MAX_CUSTOM_SHELVES, shelfName)
+    : await db.getFirstAsync<{ id: number }>(
+        'UPDATE library_shelf_custom SET name = ?, book_ids_json = ? WHERE id = ? RETURNING id', shelfName, values, id,
+      );
+  if (!row) {
+    if (id === null && !shelfName && !(await getCustomShelves()).length) throw new Error('Escribe un nombre para el primer estante.');
+    throw new Error(id === null ? 'Puedes crear hasta cinco estantes personalizados.' : 'El estante ya no está disponible.');
+  }
+  return { id: row.id, name: shelfName, bookIds: ids };
+}
+
+export async function deleteCustomShelf(id: number): Promise<void> {
+  const db = await database();
+  await db.runAsync('DELETE FROM library_shelf_custom WHERE id = ?', id);
 }
 
 function readShelfDecorationIds(json: string): ShelfDecorationId[] {
@@ -499,7 +611,7 @@ export async function setBookCategory(id: string, categoryId: number | null): Pr
 
 export async function getBookById(id: string): Promise<Book | null> {
   const db = await database();
-  const row = await db.getFirstAsync<Record<string, unknown>>('SELECT * FROM books WHERE id = ?', id);
+  const row = await db.getFirstAsync<Record<string, unknown>>(`${selectBooksWithManualPages} WHERE id = ?`, id);
   return row ? fromRow(row) : null;
 }
 
@@ -510,6 +622,7 @@ export async function saveBookReview(id: string, rating: number | null, review: 
 }
 
 export async function insertBook(input: NewBook): Promise<Book> {
+  validateSynopsis(input.description);
   const now = new Date().toISOString();
   const book: Book = {
     lastOpenedAt: null, currentPage: 1, totalPages: null, readingProgress: 0, readingState: 'pending', isFavorite: false, categoryId: null, shelfPresentation: null,
@@ -539,20 +652,31 @@ export async function updateBookContentHash(id: string, hash: string): Promise<v
   await db.runAsync('UPDATE books SET content_hash = ?, updated_at = ? WHERE id = ? AND content_hash IS NULL', hash, new Date().toISOString(), id);
 }
 
-export async function updateBookMetadata(id: string, changes: Partial<Pick<Book, 'title' | 'author' | 'description' | 'genre' | 'series' | 'volumeNumber' | 'language' | 'coverPath' | 'hideCoverDetails' | 'isFavorite' | 'status' | 'isbn' | 'openLibraryAuthor' | 'openLibraryWork'>>): Promise<Book | null> {
+export async function updateBookMetadata(id: string, changes: Partial<Pick<Book, 'title' | 'author' | 'description' | 'genre' | 'series' | 'volumeNumber' | 'language' | 'coverPath' | 'hideCoverDetails' | 'isFavorite' | 'status' | 'isbn' | 'openLibraryAuthor' | 'openLibraryWork' | 'categoryId' | 'totalPages'>>,
+  { catalogSynopsis }: { catalogSynopsis?: string } = {}): Promise<Book | null> {
   const current = await getBookById(id);
   if (!current) return null;
+  if (changes.description !== current.description && changes.description !== catalogSynopsis?.trim()) validateSynopsis(changes.description);
   const next = { ...current, ...changes, updatedAt: new Date().toISOString() };
+  const changePages = changes.totalPages !== undefined;
+  const pageAssignments = changePages ? ', total_pages = CASE WHEN pdf_page_count_verified = 1 THEN total_pages ELSE ? END' : '';
+  const pageValues = changePages ? [next.totalPages] : [];
   const db = await database();
-  const result = await db.runAsync('UPDATE books SET title=?, author=?, description=?, genre=?, series=?, volume_number=?, language=?, cover_path=?, hide_cover_details=?, is_favorite=?, status=?, isbn=?, open_library_author=?, open_library_work=?, updated_at=? WHERE id=?',
-    next.title, next.author, next.description, next.genre, next.series, next.volumeNumber, next.language, next.coverPath, next.hideCoverDetails ? 1 : 0, next.isFavorite ? 1 : 0, next.status, next.isbn ?? null, next.openLibraryAuthor ?? null, next.openLibraryWork ?? null, next.updatedAt, id);
+  const result = await db.runAsync(`UPDATE books SET title=?, author=?, description=?, genre=?, series=?, volume_number=?, language=?, cover_path=?, hide_cover_details=?, is_favorite=?, status=?, isbn=?, open_library_author=?, open_library_work=?, category_id=CASE WHEN ? THEN ? ELSE category_id END, updated_at=?${pageAssignments} WHERE id=?`,
+    next.title, next.author, next.description, next.genre, next.series, next.volumeNumber, next.language, next.coverPath, next.hideCoverDetails ? 1 : 0, next.isFavorite ? 1 : 0, next.status, next.isbn ?? null, next.openLibraryAuthor ?? null, next.openLibraryWork ?? null, changes.categoryId === undefined ? 0 : 1, next.categoryId, next.updatedAt, ...pageValues, id);
   if (!result.changes) return null;
-  return next;
+  return changePages ? getBookById(id) : next;
 }
 
 export async function deleteBook(id: string): Promise<void> {
   const db = await database();
   await db.runAsync('DELETE FROM books WHERE id = ?', id);
+  forgetBook(id);
+}
+
+export async function recordPdfPageCount(id: string, total: number): Promise<void> {
+  const db = await database();
+  await db.runAsync("UPDATE books SET total_pages = ?, pdf_page_count_verified = 1 WHERE id = ? AND file_path <> '' AND pdf_page_count_verified = 0", total, id);
 }
 
 export async function updateReadingProgress(id: string, currentPage: number, totalPages: number | null): Promise<void> {
@@ -561,7 +685,13 @@ export async function updateReadingProgress(id: string, currentPage: number, tot
   const normalizedPage = total ? Math.min(page, total) : page;
   const progress = total ? normalizedPage / total : 0;
   const db = await database();
-  await db.runAsync('UPDATE books SET current_page=?, total_pages=?, reading_progress=?, updated_at=? WHERE id=? AND (current_page<>? OR total_pages IS NOT ?)', normalizedPage, total, progress, new Date().toISOString(), id, normalizedPage, total);
+  await db.runAsync(`UPDATE books SET current_page=?, total_pages=?, reading_progress=?, updated_at=?,
+    pdf_page_count_verified=CASE WHEN file_path <> '' AND ? IS NOT NULL THEN 1 ELSE pdf_page_count_verified END
+    WHERE id=? AND (current_page<>? OR total_pages IS NOT ? OR reading_progress<>? OR pdf_page_count_verified=0)`,
+    normalizedPage, total, progress, new Date().toISOString(), total, id, normalizedPage, total, progress);
+  const cached = cachedBook(id);
+  if (cached) rememberBook({ ...cached.book, currentPage: normalizedPage, totalPages: total, readingProgress: progress,
+    pdfPageCountVerified: Boolean(total && cached.book.filePath) });
 }
 
 export async function updateCurrentPage(id: string, page: number): Promise<void> {

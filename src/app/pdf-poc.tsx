@@ -38,7 +38,7 @@ export default function PdfPocScreen() {
 
   useEffect(() => {
     let active = true;
-    void getLibraryBooks()
+    void getLibraryBooks().then(items => items.filter(book => book.filePath))
       .then((result) => { if (active) setBooks(result); })
       .catch(() => { if (active) setLoadError('No se pudo leer la biblioteca local.'); })
       .finally(() => { if (active) setLoadingBooks(false); });

@@ -7,7 +7,9 @@ import { saveBookReview, type Book } from '@/features/library/book-repository';
 import { useTheme } from '@/hooks/use-theme';
 import { Borders, Radii, Spacing, Typography } from '@/theme';
 
-export function BookReview({ book }: { book: Book }) {
+export function BookReview({ book, onSaved }: {
+  book: Book; onSaved: (rating: number | null, review: string) => void;
+}) {
   const theme = useTheme();
   const [saved, setSaved] = useState({ rating: book.rating ?? null, review: book.review ?? '' });
   const [rating, setRating] = useState(saved.rating);
@@ -26,6 +28,7 @@ export function BookReview({ book }: { book: Book }) {
     try {
       const text = review.trim();
       await saveBookReview(book.id, rating, text);
+      onSaved(rating, text);
       setSaved({ rating, review: text });
       setMessage({ text: 'Reseña guardada.', failed: false });
     } catch {
@@ -39,6 +42,9 @@ export function BookReview({ book }: { book: Book }) {
   return <View style={[styles.section, { backgroundColor: theme.navigation, borderColor: theme.divider }]}>
     <View style={styles.heading}>
       <ThemedText type="subtitle" accessibilityRole="header" style={Typography.subtitle}>Tu reseña</ThemedText>
+      <Button title={expanded ? 'Ocultar reseña' : saved.review ? 'Editar reseña' : 'Escribir reseña'}
+        size="small" variant="ghost" accessibilityState={{ expanded }} onPress={() => setExpanded((value) => !value)} />
+    </View>
       <View style={styles.rating}>
         {[1, 2, 3, 4, 5].map((value) => {
           const filled = value <= (rating ?? 0);
@@ -51,9 +57,6 @@ export function BookReview({ book }: { book: Book }) {
             </ThemedText>} />;
         })}
       </View>
-      <Button title={expanded ? 'Ocultar reseña' : saved.review ? 'Editar reseña' : 'Escribir reseña'}
-        size="small" variant="secondary" accessibilityState={{ expanded }} onPress={() => setExpanded((value) => !value)} />
-    </View>
     {!expanded && saved.review ? <ThemedText type="small" themeColor="textSecondary" numberOfLines={3}>{saved.review}</ThemedText> : null}
     {expanded ? <>
       <TextInput accessibilityLabel="Reseña personal" multiline maxLength={2000} editable={!saving}
@@ -71,7 +74,7 @@ export function BookReview({ book }: { book: Book }) {
 
 const styles = StyleSheet.create({
   section: { gap: Spacing.two, padding: Spacing.three, borderWidth: Borders.subtle, borderRadius: Radii.large },
-  heading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two },
+  heading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
   rating: { flexDirection: 'row', flexWrap: 'wrap' },
   input: { ...Typography.body, minHeight: 112, borderRadius: Radii.medium, borderWidth: Borders.subtle, padding: Spacing.three, textAlignVertical: 'top' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: Spacing.two },

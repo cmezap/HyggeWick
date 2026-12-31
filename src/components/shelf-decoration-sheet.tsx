@@ -23,8 +23,9 @@ type DecorationTarget = {
 
 const decorationScopes = [{ key: 'ornaments', label: 'Adornos' }, { key: 'cabinet', label: 'Estante' }] as const;
 
-export function ShelfDecorationSheet({ targets, cabinetDecorations, savingCabinet, onToggleCabinetDecoration, onAdd, onClose }: {
+export function ShelfDecorationSheet({ targets, objectsOnly = false, cabinetDecorations, savingCabinet, onToggleCabinetDecoration, onAdd, onClose }: {
   targets: readonly DecorationTarget[];
+  objectsOnly?: boolean;
   cabinetDecorations: readonly CabinetDecorationId[];
   savingCabinet: boolean;
   onToggleCabinetDecoration: (id: CabinetDecorationId) => void;
@@ -55,7 +56,7 @@ export function ShelfDecorationSheet({ targets, cabinetDecorations, savingCabine
                 icon={<SymbolView name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }} size={18} tintColor={theme.textSecondary} />} />
             ) : null}
             <View style={styles.heading}>
-              <ThemedText type="subtitle" accessibilityRole="header">Decorar</ThemedText>
+              <ThemedText type="subtitle" accessibilityRole="header">{objectsOnly ? 'Añadir objeto' : 'Decorar'}</ThemedText>
               <ThemedText themeColor="textSecondary" numberOfLines={2}>
                 {scope === 'cabinet' ? 'Postes del librero' : (target?.name ?? 'Elige un estante')}
               </ThemedText>
@@ -63,7 +64,7 @@ export function ShelfDecorationSheet({ targets, cabinetDecorations, savingCabine
             <IconButton variant="subtle" accessibilityLabel="Cerrar decoración" onPress={onClose}
               icon={<SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={18} tintColor={theme.textSecondary} />} />
           </View>
-          <View style={[styles.scopes, { borderColor: theme.border }]}>
+          {!objectsOnly && <View style={[styles.scopes, { borderColor: theme.border }]}>
             {decorationScopes.map(({ key, label }) => {
               const active = key === scope;
               return (
@@ -76,7 +77,7 @@ export function ShelfDecorationSheet({ targets, cabinetDecorations, savingCabine
                 </Pressable>
               );
             })}
-          </View>
+          </View>}
           {scope === 'cabinet' ? (
             <View style={styles.options}>
               {cabinetDecorationIds.map((id) => {
